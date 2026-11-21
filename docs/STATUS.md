@@ -15,7 +15,21 @@ release. Focused implementation commits: `32f1f92` (durable API), `642734b` (his
 Host integration is `161d7948c80c63c742226512650ac4f913150562`; the subsequent
 content-addressed rollback fix is `6cb2dc8` on `feat/admin-self-service-ops`.
 The feature is not merged or release-approved. Both lab admin apps and all four workers are upgraded;
-routing and history pass live; positive Apply acceptance remains incomplete (SS-03, SS-04).
+routing and history pass live. Positive Apply passes on a single-region deployment (below); the two-region lab positive Apply is still not run (SS-03, SS-04).
+
+Positive Apply passes live in the Contoso lab (cnov25, single region, 2026-11-21). A runner VM created in
+cnov25-vnet upgraded admin, sync and reconciler to `a4bae26` with Update-AdminFromVm. Stage 3 added the
+adminConfig control role, and Stage 5 enrolled the one worker pair with the business timers on. The sync
+identity holds Graph GroupMember.Read.All. Apply job `8ffa6bd4...` succeeded with real worker receipts. The sync
+`applyControl` run `3c59c393-c1b8-4249-882c-46ac48427b7b` used Graph in apply mode and finished at 18:57:30.909Z,
+equal to the job's `syncFinishedAt`. The reconciler `applyControl` run `44198891-7b59-4590-a61b-91fbdcdd1756`
+wrote 3 states, valid until 19:08:10.249Z, equal to the job's `budgetValidUntil`. A replay with the same
+Idempotency-Key returned the same job. A live defect was found and fixed: Stage 5 did not sync the Flex
+triggers, so the reconciler's `applyControl` never ran until a manual `syncfunctiontriggers` call. Stage 5 now
+syncs both workers' triggers (`tests/Test-Stage5AdminParameters.ps1`); the timers-off rerun exercised the fix
+live. Afterwards the timers were set off again, and Apply reads `worker_fence_unverified` as designed. The runner
+VM and its roles were deleted. Evidence: session `files/contoso-live/evidence/` (40-47 Apply, 50-55 rollback),
+with every change in `files/contoso-live/CHANGES.md`. The two-region lab (SS-03) was not re-run.
 
 SS-08 resolved (runner): the standby sync rollback was the Azure CLI's post-deploy health message on a successful
 Flex deployment, not a deploy failure. `one_deploy()` defers those two exact messages to the polled readback for

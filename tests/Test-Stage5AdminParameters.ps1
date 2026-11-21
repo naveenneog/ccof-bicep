@@ -102,10 +102,30 @@ try {
     if ($errorText -notmatch 'admin.*appId' -or $null -ne $script:captured -or $script:diagnosticsCalls -ne 0) {
         throw 'A missing required admin client ID must not be sanitized away.'
     }
+    # Flex Consumption only schedules timers it learned at the last trigger sync, and applyControl is
+    # registered only when CCOF_APPLY_WORKER_ENABLED is set: Apply must sync the worker triggers.
+    $script:fakeEntra.admin.appId = '00000000-0000-4000-8000-000000000001'
+    $script:azCalls = [System.Collections.Generic.List[string]]::new()
+    $apps = @{ sync = @{ functionApp = 'fx-sync' }; reconciler = @{ functionApp = 'fx-reconciler' }; admin = @{ functionApp = 'fx-admin' } }
+    function Get-StgStage { param($Cfg, $Stage) if ($Stage -eq 4) { return $script:fakeEntra }; return @{ clientIds = @{}; names = @{ apps = $apps } } }
+    function Invoke-StgAzJson { param([string[]]$Arguments) $script:azCalls.Add("settings $($Arguments[-1])"); return @(1..5 | ForEach-Object { @{ name = "S$_" } }) }
+    function Invoke-QsAz { param([string[]]$Arguments) $script:azCalls.Add($Arguments -join ' '); return $null }
+    function Get-StgArm { param([string]$Path) if ($Path -like '*authsettingsV2*') { return @{ properties = @{ platform = @{ enabled = $true }; globalValidation = @{ unauthenticatedClientAction = 'Return401' }; identityProviders = @{ azureActiveDirectory = @{ validation = @{ defaultAuthorizationPolicy = @{ allowedApplications = @() } } } } } } }; return @{ properties = @{} } }
+    function Write-StgEvidence { return $null }
+    $cfg.subscriptionId = '00000000-0000-4000-8000-000000000020'; $cfg.resourceGroup = 'fx-rg'
+    $result = Invoke-Stage5 -Cfg $cfg -Apply
+    $sites = "https://management.azure.com/subscriptions/$($cfg.subscriptionId)/resourceGroups/fx-rg/providers/Microsoft.Web/sites"
+    $synced = @($script:azCalls | Where-Object { $_ -like '*syncfunctiontriggers*' })
+    if ($synced.Count -ne 2 -or $synced[0] -cne "rest --method post --url $sites/fx-reconciler/syncfunctiontriggers?api-version=2024-04-01" -or
+        $synced[1] -cne "rest --method post --url $sites/fx-sync/syncfunctiontriggers?api-version=2024-04-01") { throw "Stage 5 Apply must sync the worker function triggers: $($synced -join '; ')" }
+    if ($script:azCalls.IndexOf($synced[0]) -gt $script:azCalls.IndexOf('settings fx-admin')) { throw 'Stage 5 must sync the triggers before it reads back the settings.' }
+    if (($result.verify.triggerSync -join ',') -cne 'reconciler,sync') { throw 'Stage 5 evidence must record the trigger sync.' }
+    $script:azCalls.Clear(); $null = Invoke-Stage5 -Cfg $cfg
+    if (@($script:azCalls | Where-Object { $_ -like '*syncfunctiontriggers*' }).Count) { throw 'A Stage 5 preview must not sync triggers.' }
     $cfg.stage1.includeAdmin = $false
     $null = Invoke-Stage5 -Cfg $cfg
     if ($script:captured.admin.enabled -or $script:captured.admin.ContainsKey('uiClientId')) { throw 'Disabled admin must not require or generate admin IDs.' }
-    Write-Host 'PASS: actual Stage 5 parameters omit missing/empty gateway lists, preserve valid IDs, and reject malformed IDs before any write.'
+    Write-Host 'PASS: actual Stage 5 parameters omit missing/empty gateway lists, preserve valid IDs, and reject malformed IDs before any write; Apply syncs the worker triggers.'
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force
 }

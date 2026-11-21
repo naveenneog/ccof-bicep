@@ -228,6 +228,14 @@ pairs, durable and correlated with the project/job. Completion requires receipts
 `runSync` and `runReconciler` execution. HTTP 202, fresh budget documents, heartbeat/token readiness,
 or a successful admin read are **not** substitute completion evidence.
 
+The `applyControl` timer is registered only when `CCOF_APPLY_WORKER_ENABLED=true`. Flex Consumption
+schedules only the functions it learned at the last trigger sync, so a settings change alone can leave
+a worker without `applyControl` (the ARM function list shows only its business timer, and Apply stays
+`worker_fence_unverified`). Stage 5 `-Apply` therefore posts `syncfunctiontriggers` for the reconciler
+and the sync app before it reads the settings back, and records `verify.triggerSync`. After a manual
+settings change, run `az rest --method post --url
+https://management.azure.com<site id>/syncfunctiontriggers?api-version=2024-04-01` for each worker.
+
 Sync heartbeats expose only sanitized Graph readiness
 (`granted`, `permission_required` or `unknown`) and the explicit identity resource ID. No Graph JWT
 or token is logged or stored. A managed-identity token's role claims can identify a missing read

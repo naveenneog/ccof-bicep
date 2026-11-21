@@ -1,5 +1,16 @@
 # Change log
 
+## Unreleased - Positive Apply verified live (single region); Stage 5 syncs worker triggers
+
+- fix(staged): Stage 5 `-Apply` now posts `syncfunctiontriggers` for the reconciler and the sync app before
+  its settings read-back, and records `verify.triggerSync`. The `applyControl` timer is registered only when
+  `CCOF_APPLY_WORKER_ENABLED=true`, and Flex Consumption had not scheduled it on the Contoso reconciler, so
+  Apply stayed `worker_fence_unverified`.
+- Live (Contoso lab cnov25, 2026-11-21): Apply job `8ffa6bd4...` succeeded with real `runSync` (run
+  `3c59c393-c1b8-4249-882c-46ac48427b7b`) and `runReconciler` (run `44198891-7b59-4590-a61b-91fbdcdd1756`)
+  receipts from the `applyControl` functions. Code was deployed through a private runner VM with
+  Update-AdminFromVm. The two-region positive Apply is not yet run (SS-03).
+
 ## Unreleased - Apply now works on a single-region deployment
 
 - fix(apply): the worker heartbeat, the active-pair proof and the admin capability refused fewer than two

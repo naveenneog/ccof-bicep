@@ -99,7 +99,13 @@ function Invoke-Stage5 {
     $apimDiagnostics = Invoke-StgExistingApimDiagnostics -Cfg $Cfg -Stage1 $s1 -Apply:$Apply
     $out = Invoke-StgBicep -Cfg $Cfg -Template 'stage5-config.bicep' -Name (Get-StgDeploymentName $Cfg 'stage5-config') -Apply:$Apply -Parameters (Add-StgStandbyParameters $Cfg 5 $params)
     if (-not $Apply) { return $null }
-    $v = [ordered]@{ settings = [ordered]@{} }
+    # Flex Consumption schedules only the timers it learned at the last trigger sync; settings-gated
+    # registrations such as applyControl (CCOF_APPLY_WORKER_ENABLED) otherwise never fire.
+    $triggerSync = @(foreach ($k in @('reconciler', 'sync') | Where-Object { $s1.names.apps.Contains($_) }) {
+        $null = Invoke-QsAz @('rest', '--method', 'post', '--url', "https://management.azure.com/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Web/sites/$($s1.names.apps[$k].functionApp)/syncfunctiontriggers?api-version=2024-04-01")
+        $k
+    })
+    $v = [ordered]@{ settings = [ordered]@{}; triggerSync = $triggerSync }
     foreach ($k in @($s1.names.apps.Keys | Sort-Object)) {
         $names = @(Invoke-StgAzJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup, '--name', $s1.names.apps[$k].functionApp) | ForEach-Object { $_.name } | Sort-Object)
         Assert-Stg ($names.Count -ge 5) "$k has $($names.Count) settings"
