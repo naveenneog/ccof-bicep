@@ -27,6 +27,10 @@ param maximumInstanceCount int = 40
 @allowed([512, 2048, 4096])
 param instanceMemoryMB int = 2048
 
+@description('Minimum inbound TLS version for the site. 1.3 for PROD (docs/CICD-ENTRA-LAST.md); default unchanged.')
+@allowed(['1.2', '1.3'])
+param minTlsVersion string = '1.2'
+
 var usesUserAssigned = !empty(userAssignedIdentityId)
 var deploymentContainerName = 'app-package'
 
@@ -112,7 +116,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
       runtime: { name: 'node', version: '22' }
     }
     siteConfig: {
-      minTlsVersion: '1.2'
+      minTlsVersion: minTlsVersion
       ftpsState: 'Disabled'
     }
   }

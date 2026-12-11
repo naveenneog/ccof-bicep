@@ -357,6 +357,9 @@ switch ($Phase) {
         identities = $ids; includeAdmin = [bool]$primaryCfg.stage1.includeAdmin; functionsPublicNetworkAccess = [string]$dr.standby.functionsPublicNetworkAccess
         storagePublicNetworkAccess = [string]$dr.standby.storagePublicNetworkAccess
         apim = @{ sku = $bCfg.stage1.apimSku; zoneRedundant = [bool]$bCfg.stage1.apimZoneRedundant; units = $(if ($dr.standby.apim.PSObject.Properties['units']) { [int]$dr.standby.apim.units } else { 1 }); publisherEmail = $dr.standby.apim.publisherEmail; publisherName = $dr.standby.apim.publisherName } }
+    # Region B takes the primary TLS settings; absent keys keep the template defaults (and the deployment unchanged).
+    if ($primaryCfg.stage1.Contains('minTlsVersion')) { $params.minTlsVersion = [string]$primaryCfg.stage1.minTlsVersion }
+    if ($primaryCfg.stage1.Contains('apimBackendTls13')) { $params.apim.backendTls13 = [bool]$primaryCfg.stage1.apimBackendTls13 }
     $out = Invoke-StgBicep -Cfg $bCfg -Template '../dr/standby.bicep' -Name 'dr-standby-shells' -Apply:$Apply -Parameters $params
     if (-not $Apply) { return }
     $null = Assert-StgApimZoneRedundancy -Cfg $bCfg -ApimId $out.apimId

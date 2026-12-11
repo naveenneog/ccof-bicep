@@ -206,6 +206,9 @@ function Read-StgConfig {
             Write-Warning "stage1.apimZoneRedundant with stage1.apimUnits $apimUnits is allowed; Microsoft recommends at least two units so a zone outage does not reduce gateway capacity (https://learn.microsoft.com/azure/reliability/reliability-api-management)."
         }
     }
+    # Optional PROD hardening (docs/CICD-ENTRA-LAST.md): absent keys keep the defaults and the Stage 1 hash.
+    if ($c.stage1 -is [Collections.IDictionary] -and $c.stage1.Contains('minTlsVersion') -and $c.stage1.minTlsVersion -cnotin @('1.2', '1.3')) { $problems.Add("stage1.minTlsVersion must be '1.2' or '1.3'") }
+    if ($c.stage1 -is [Collections.IDictionary] -and $c.stage1.Contains('apimBackendTls13') -and $c.stage1.apimBackendTls13 -isnot [bool]) { $problems.Add('stage1.apimBackendTls13 must be true or false') }
     # Opt-in changes to a customer's existing APIM (apim.existing): Stage 5 gateway diagnostics, Stage 6 outbound VNet integration.
     $apimExisting = $c.apim.existing
     if ($apimExisting -is [Collections.IDictionary]) {

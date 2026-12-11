@@ -425,7 +425,16 @@ try {
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $bad = $false; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message -match 'stage1\.apimZoneRedundant requires stage1\.apimSku StandardV2 or PremiumV2' }
     Assert-Contract $bad 'Zone redundancy with BasicV2 must be refused.'
-    $c.stage1.apimSku = 'StandardV2'; $c.stage1.apimUnits = 1
+    $c.stage1.apimSku = 'StandardV2'
+    $c.stage1.minTlsVersion = '1.1'; $c.stage1.apimBackendTls13 = 'yes'
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $bad = ''; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message }
+    Assert-Contract ($bad -match "stage1\.minTlsVersion must be '1\.2' or '1\.3'" -and $bad -match 'stage1\.apimBackendTls13 must be true or false') "TLS settings outside 1.2/1.3 or a non-boolean backend TLS 1.3 must be refused. Got: $bad"
+    $c.stage1.minTlsVersion = '1.3'; $c.stage1.apimBackendTls13 = $true
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $read = Read-StgConfig $tmp
+    Assert-Contract ((Get-Stage1Parameters $read).minTlsVersion -ceq '1.3' -and (Get-Stage1Parameters $read).apimBackendTls13 -eq $true) 'PROD TLS 1.3 settings must reach the Stage 1 parameters.'
+    $c.stage1.Remove('minTlsVersion'); $c.stage1.Remove('apimBackendTls13'); $c.stage1.apimUnits = 1
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $zrWarnings = $null; $read = Read-StgConfig $tmp -WarningVariable zrWarnings -WarningAction SilentlyContinue
     Assert-Contract ($read.stage1.apimZoneRedundant -eq $true -and @($zrWarnings | Where-Object { "$_" -match 'stage1\.apimZoneRedundant with stage1\.apimUnits 1.*at least two units' }).Count -eq 1) 'Zone redundancy with one unit must be accepted with a warning (Learn: at least two units recommended).'
@@ -855,5 +864,23 @@ try {
 } finally { Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue }
 $s1Params = @($s1.parameters.Keys)
 foreach ($k in $c.stage1.Keys) { Assert-Contract ($s1Params -contains $k) "Example stage1.$k is not a Stage 1 template parameter." }
+
+# TLS 1.3 for PROD (docs/CICD-ENTRA-LAST.md): config-driven, defaults unchanged (1.2, APIM backend TLS 1.3 off).
+Assert-Contract ($s1.parameters.minTlsVersion.defaultValue -ceq '1.2' -and (@($s1.parameters.minTlsVersion.allowedValues) -join ',') -ceq '1.2,1.3' -and $s1.parameters.apimBackendTls13.defaultValue -eq $false) 'Stage 1 must default to minimum TLS 1.2 and APIM backend TLS 1.3 off, and allow 1.3.'
+$s1Modules = @($s1.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' })
+$fnModule = @($s1Modules | Where-Object { $_.name -match 'stage1-' -and $_.properties.parameters.Contains('functionAppName') })[0]
+$apimModule = @($s1Modules | Where-Object { $_.properties.parameters.Contains('publisherEmail') })[0]
+Assert-Contract ($fnModule.properties.parameters.minTlsVersion.value -match "parameters\('minTlsVersion'\)" -and $apimModule.properties.parameters.backendTls13.value -match "parameters\('apimBackendTls13'\)") 'Stage 1 must pass minTlsVersion to every Function App and apimBackendTls13 to APIM.'
+$fnArm = Build-Arm 'infra\staged\function-service.bicep'
+$site = @(Get-Resources $fnArm | Where-Object { $_.type -eq 'Microsoft.Web/sites' })[0]
+Assert-Contract ($fnArm.parameters.minTlsVersion.defaultValue -ceq '1.2' -and $site.properties.siteConfig.minTlsVersion -match "parameters\('minTlsVersion'\)") 'Function App siteConfig.minTlsVersion must come from the minTlsVersion parameter.'
+$apimArm = Build-Arm 'infra\staged\apim-service.bicep'
+$apimTls = @($apimArm.resources | Where-Object { $_.type -eq 'Microsoft.ApiManagement/service' -and -not $_.existing } | ForEach-Object { $_.properties.customProperties })
+Assert-Contract ($apimArm.parameters.backendTls13.defaultValue -eq $false -and $apimTls.Count -eq 2 -and @($apimTls | Where-Object { $_ -ceq "[variables('tlsCustomProperties')]" }).Count -eq 2 -and
+    $apimArm.variables.tlsCustomProperties -ceq "[if(parameters('backendTls13'), createObject('Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls13', 'true'), null())]") 'Both APIM resources must set backend TLS 1.3 only when backendTls13 is true (null otherwise, as before).'
+$drArm = Build-Arm 'infra\dr\standby.bicep'
+$drModules = @($drArm.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' })
+Assert-Contract ($drArm.parameters.minTlsVersion.defaultValue -ceq '1.2' -and @($drModules | Where-Object { "$($_.properties.parameters.minTlsVersion.value)" -match "parameters\('minTlsVersion'\)" }).Count -ge 1 -and
+    @($drModules | Where-Object { "$($_.properties.parameters.backendTls13.value)" -match 'backendTls13' }).Count -eq 1) 'DR region B must take the same TLS settings.'
 
 "Staged stages: $passed checks passed (4 stage boundaries, negative control, Cosmos contract, network-last order and layout migration, network verify mode, driver and configuration). No Azure calls."
