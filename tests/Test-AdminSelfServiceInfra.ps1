@@ -130,6 +130,9 @@ try {
     }
     $routing = Build 'infra\staged\admin-routing-grant.bicep'
     Assert (@($routing.resources | Where-Object type -eq 'Microsoft.Authorization/roleDefinitions').Count -eq 0) 'Stage 3 must preserve its assignment-only ARM boundary.'
+    # ARM reads assignments back with /subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<guid>;
+    # resourceId() in a resource-group deployment adds /resourceGroups/<rg>, and the Stage 3 readback then finds 0.
+    Assert ($routing.outputs.details.value.roleDefinitionId -match '^\[subscriptionResourceId\(') 'Routing readback must use the subscription-scoped role definition ID that ARM returns.'
     $routingRole = Build 'infra\staged\admin-routing-role.bicep'
     $role = @($routingRole.resources | Where-Object type -eq 'Microsoft.Authorization/roleDefinitions')[0]
     $actions = @($role.properties.permissions[0].actions | Sort-Object)

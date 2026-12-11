@@ -1,5 +1,13 @@
 # Change log
 
+## Unreleased - Stage 3 routing grant readback
+
+- fix(staged): `admin-routing-grant.bicep` now outputs the subscription-scoped role definition ID
+  (`/subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<guid>`), which is the form ARM
+  returns for role assignments. The resource-group form from `role.id` made the Stage 3 `-Apply` readback
+  fail with `expected one optional admin routing grant ... found 0` although the grant existed
+  (Infosys STG, 2026-12-11). The assignment itself is unchanged.
+
 ## Unreleased - Positive Apply verified live (single region); Stage 5 syncs worker triggers
 
 - fix(staged): Stage 5 `-Apply` now posts `syncfunctiontriggers` for the reconciler and the sync app before

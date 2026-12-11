@@ -19,4 +19,5 @@ resource assignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 output assignmentId string = assignment.id
-output details object = { principalId: principalId, roleDefinitionId: role.id, scope: apim.id }
+// ARM returns subscription-scoped role definition IDs; role.id here carries /resourceGroups/<rg>.
+output details object = { principalId: principalId, roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', role.name), scope: apim.id }
