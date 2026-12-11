@@ -12,6 +12,11 @@
   roles, sync Graph application permissions (including region B), admin redirects and groups. With
   `-Validate` it checks them through read-only Graph and writes `entra-finalize.json`. See
   [CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md).
+- feat(staged): `infra/staged/Invoke-StagedPipeline.ps1` runs the pending stages in order and skips
+  each stage whose record is still valid (same configuration and dependency hashes). It pushes
+  `state.json` to a blob container (`-StateUrl`, Entra ID auth) after every stage, including a failed
+  one, so the next pipeline run resumes where the last one stopped. A changed stage reruns along with
+  its dependents.
 
 ## Unreleased - Stage 3 routing grant readback
 
