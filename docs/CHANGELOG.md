@@ -1,5 +1,18 @@
 # Change log
 
+## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
+
+- feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run
+  Stages 0-7 and DR. Stage 0 skips `/me` and the group reads. Stage 4 records the existing IDs with
+  `verification: deferred`. Stage 5 workbook and Stage 7 (sync timer, no delegated snapshot) need no
+  Graph call, and DR admin redirects are handed over. The configuration is refused without existing
+  application IDs, with `sync.mode: delegated-snapshot`, with group members, or with `@me` editors.
+- feat(staged): `infra/staged/Invoke-EntraFinalize.ps1` writes the exact Entra admin commands from the
+  recorded state (Markdown and JSON). These cover enterprise applications, assignment required, admin
+  roles, sync Graph application permissions (including region B), admin redirects and groups. With
+  `-Validate` it checks them through read-only Graph and writes `entra-finalize.json`. See
+  [CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md).
+
 ## Unreleased - Stage 3 routing grant readback
 
 - fix(admin-ui): the Onboard Foundry account form lists the allowed accounts by name as buttons that fill

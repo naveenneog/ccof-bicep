@@ -194,6 +194,15 @@ the gateway policy's delegated clients. Developers can then use `az account get-
 `admin.extraAllowedClientIds` is also preauthorized on the admin app for `Projects.Manage`
 and read back after the merge.
 
+`entra.deferGrants: true` is for CI/CD identities with no Microsoft Graph permission. The
+registrations must already exist (`entra.existing`, groups by `groupId` without `members`,
+`sync.mode: application-permission`, editors/readers as object IDs). Stages 0-7 make no Graph
+call and Stage 4 records `verification: deferred`. Afterwards,
+`infra/staged/Invoke-EntraFinalize.ps1` writes the exact commands for the customer's Entra admin.
+With `-Validate`, it checks the commands' results through Graph reads. Keep the flag `true`
+after the grants: changing it invalidates the Stage 4, 5 and 7 records. See
+[CICD-ENTRA-LAST.md](../CICD-ENTRA-LAST.md).
+
 ### Stage 5: configuration
 Application settings are written as a complete set per app; this stage is the only settings
 writer, so rerun it rather than editing settings by hand. The resolver accepts only the APIM

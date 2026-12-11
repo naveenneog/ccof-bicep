@@ -61,10 +61,10 @@ function Set-StgScope { param($App, [string]$Value, [string]$Type, [string]$Text
 }
 
 function Invoke-StgStage4Manual {
-    param($Cfg, $Stage1, [switch]$Apply)
+    param($Cfg, $Stage1, [switch]$Apply, [switch]$Deferred)
     $e = $Cfg.entra
-    $problems = @(Get-StgManualEntraProblems $Cfg)
-    if ($problems.Count) { throw "manual_verification: $($problems -join '; ')" }
+    $problems = if ($Deferred) { @(Get-StgDeferredEntraProblems $Cfg) } else { @(Get-StgManualEntraProblems $Cfg) }
+    if ($problems.Count) { throw "$(if ($Deferred) { 'deferred_grants' } else { 'manual_verification' }): $($problems -join '; ')" }
     $gwId = $e.existing.gatewayAppId; $resId = $e.existing.resolverAppId; $admId = $e.existing.adminAppId
     $hostName = "$($Stage1.names.apps.admin.functionApp).azurewebsites.net"
     $cli = $script:AzureCliClientId
@@ -83,7 +83,8 @@ function Invoke-StgStage4Manual {
         $check.Add("admin enterprise application $admId - Properties: Assignment required Yes; Users and groups: console editors CCOF project editor, readers CCOF project reader")
     }
     foreach ($g in $Cfg.groups) { $check.Add("group $($g.projectId)/$($g.classification) $($g.groupId) - security group exists; group owners manage its direct members") }
-    Write-Host "Stage 4 manual verification (no Microsoft Graph call). Confirmed by $($e.manualVerification.confirmedBy) on $($e.manualVerification.confirmedOn). Settings to confirm in the Entra admin center:"
+    if ($Deferred) { Write-Host 'Stage 4 deferred (entra.deferGrants, no Microsoft Graph call). After Stage 7 the Entra admin confirms these settings and runs the steps from infra/staged/Invoke-EntraFinalize.ps1:' }
+    else { Write-Host "Stage 4 manual verification (no Microsoft Graph call). Confirmed by $($e.manualVerification.confirmedBy) on $($e.manualVerification.confirmedOn). Settings to confirm in the Entra admin center:" }
     foreach ($c in $check) { Write-Host "  - $c" }
     if (-not $Apply) { return $null }
     $groups = @{}
@@ -97,6 +98,10 @@ function Invoke-StgStage4Manual {
         admin = $admin; groups = $groups; azureCliClientAllowed = [bool]$e.allowAzureCliClient
         verification = 'manual'; manualVerification = @{ confirmedBy = $e.manualVerification.confirmedBy; confirmedOn = $e.manualVerification.confirmedOn; checklist = @($check) }
         graphApplicationPermission = 'not read (entra.manualVerification)' }
+    if ($Deferred) {
+        $result.Remove('manualVerification'); $result.verification = 'deferred'
+        $result.deferredGrants = @{ checklist = @($check) }; $result.graphApplicationPermission = 'pending (entra.deferGrants)'
+    }
     $null = Write-StgEvidence 'stage4.verify.json' $result
     return $result
 }
@@ -105,6 +110,7 @@ function Invoke-Stage4 {
     param($Cfg, [switch]$Apply)
     $e = $Cfg.entra; $s1 = Get-StgStage $Cfg 1
     if ($e -is [Collections.IDictionary] -and $e.Contains('manualVerification')) { return Invoke-StgStage4Manual -Cfg $Cfg -Stage1 $s1 -Apply:$Apply }
+    if (Test-StgEntraDeferred $Cfg) { return Invoke-StgStage4Manual -Cfg $Cfg -Stage1 $s1 -Apply:$Apply -Deferred }
     $me = Get-StgGraph 'me?$select=id'
     $resolve = { param($x) if ($x -ceq '@me') { $me.id } else { $x } }
     # Gateway API + developer sign-in (one application, ADR-0009 single-app contract).
@@ -217,4 +223,104 @@ function Invoke-Stage4 {
         graphApplicationPermission = 'not granted (sync.mode delegated-snapshot)' }
     $null = Write-StgEvidence 'stage4.verify.json' $result
     return $result
+}
+
+# ---------------------------------------------------------------- final Entra step (entra.deferGrants)
+# docs/CICD-ENTRA-LAST.md. Stages 0-7 ran without Microsoft Graph; these are the exact commands the customer's
+# Entra admin runs afterwards, built from the recorded Stage 1 and Stage 4 outputs (never from the pipeline
+# identity), then a read-only check that they took effect. Commands are PowerShell 7 with Azure CLI.
+$script:GraphResourceAppId = '00000003-0000-0000-c000-000000000000'
+$script:SyncGraphPermissions = @('GroupMember.Read.All', 'User.Read.All', 'Application.Read.All')
+
+function Get-StgDeferredEntraSteps {
+    param($Cfg, $Stage1, $Stage4, [string[]]$StandbySyncPrincipalIds = @(), [string[]]$StandbyAdminHosts = @())
+    $steps = [Collections.Generic.List[object]]::new()
+    $add = { param($id, $who, $why, [string[]]$commands) $steps.Add([ordered]@{ id = $id; who = $who; why = $why; commands = $commands }) }
+    $gwId = $Stage4.registrations.gatewayApi.appId; $resId = $Stage4.registrations.resolverApi.appId
+    $admId = if ($Cfg.stage1.includeAdmin) { $Stage4.admin.appId } else { $null }
+    $apps = @($gwId, $resId) + @($admId | Where-Object { $_ })
+    & $add 'enterprise-applications' 'Cloud Application Administrator (or Application Administrator)' 'Users get gateway tokens and APIM''s managed identity gets resolver tokens only when each registration has its service principal (otherwise gateway 503 entitlement_unavailable).' `
+        @($apps | ForEach-Object { "if (-not (az ad sp show --id $_ --query id -o tsv 2>`$null)) { az ad sp create --id $_ }" })
+    & $add 'registration-settings' 'Application owner or Cloud Application Administrator' 'Confirm the settings Stage 4 recorded but could not read (no change when already set).' `
+        (@($apps | ForEach-Object { "az ad app show --id $_ --query '{identifierUris:identifierUris, tokenVersion:api.requestedAccessTokenVersion, scopes:api.oauth2PermissionScopes[].value, preAuthorized:api.preAuthorizedApplications[].appId, publicClient:publicClient.redirectUris, spa:spa.redirectUris}'" }) +
+         @(@($Stage4.deferredGrants.checklist) | Where-Object { $_ -and ($admId -or -not $Stage4.admin.appId -or -not "$_".Contains($Stage4.admin.appId)) } | ForEach-Object { "# expect: $_" }))
+    if ($admId) {
+        $hosts = @("$($Stage1.names.apps.admin.functionApp).azurewebsites.net") + @($StandbyAdminHosts | Where-Object { $_ })
+        $uris = @($hosts | ForEach-Object { "https://$_/api/console"; "https://$_/api/console-v3" })
+        & $add 'admin-redirects' 'Application owner or Cloud Application Administrator' 'The admin console signs in only from registered single-page application redirect URIs (region A and, with DR, region B).' @(
+            "`$app = az ad app show --id $admId | ConvertFrom-Json"
+            "`$want = @('$($uris -join "', '")')"
+            "@{ spa = @{ redirectUris = @(@(`$app.spa.redirectUris) + `$want | Where-Object { `$_ } | Select-Object -Unique) } } | ConvertTo-Json -Depth 5 | Set-Content ccof-spa.json"
+            "az rest --method patch --url `"https://graph.microsoft.com/v1.0/applications/`$(`$app.id)`" --headers Content-Type=application/json --body '@ccof-spa.json'")
+        & $add 'admin-assignment-required' 'Cloud Application Administrator' 'Only assigned users may open the admin console.' @("az ad sp update --id $admId --set appRoleAssignmentRequired=true")
+        $assign = [Collections.Generic.List[string]]::new()
+        $assign.Add("`$sp = az ad sp show --id $admId --query id -o tsv")
+        foreach ($pair in @(@{ ids = $Cfg.entra.adminEditors; role = 'CCOF.Projects.Write' }, @{ ids = $Cfg.entra.adminReaders; role = 'CCOF.Projects.Read' })) {
+            foreach ($u in @($pair.ids | Where-Object { $_ })) {
+                $assign.Add("`$role = az ad sp show --id $admId --query `"appRoles[?value=='$($pair.role)'].id | [0]`" -o tsv")
+                $assign.Add("@{ principalId = '$u'; resourceId = `$sp; appRoleId = `$role } | ConvertTo-Json | Set-Content ccof-assign.json")
+                $assign.Add("az rest --method post --url `"https://graph.microsoft.com/v1.0/servicePrincipals/`$sp/appRoleAssignedTo`" --headers Content-Type=application/json --body '@ccof-assign.json'  # $($pair.role) for $u")
+            }
+        }
+        if ($assign.Count -gt 1) { & $add 'admin-role-assignments' 'Cloud Application Administrator or owner of the admin enterprise application' 'Console editors and readers (entra.adminEditors, entra.adminReaders).' $assign.ToArray() }
+    }
+    $syncIds = @($Stage1.principals.sync) + @($StandbySyncPrincipalIds | Where-Object { $_ })
+    & $add 'sync-graph-permissions' 'Privileged Role Administrator or Global Administrator' "Admin consent for the sync managed identity's Graph application permissions ($($script:SyncGraphPermissions -join ', ')). Until then the sync timer cannot read the groups and every user is denied." `
+        @($syncIds | ForEach-Object { "pwsh -NoProfile -File infra/quickstart/Grant-SyncGraphPermissions.ps1 -SyncPrincipalId $_ -PlanOnly"; "pwsh -NoProfile -File infra/quickstart/Grant-SyncGraphPermissions.ps1 -SyncPrincipalId $_" })
+    if ($admId -and $Stage1.principals.admin) {
+        & $add 'admin-graph-permissions (optional)' 'Privileged Role Administrator or Global Administrator' 'Optional: user names (User.Read.All) and group search (GroupMember.Read.All) in the admin console; then set ADMIN_USER_NAMES_ENABLED and ADMIN_GRAPH_ENABLED to true on the admin Function App.' `
+            @("pwsh -NoProfile -File infra/quickstart/Grant-SyncGraphPermissions.ps1 -SyncPrincipalId $($Stage1.principals.admin) -Permissions User.Read.All,GroupMember.Read.All")
+    }
+    $groupCommands = [Collections.Generic.List[string]]::new()
+    foreach ($g in @($Stage4.groups.Values)) {
+        $groupCommands.Add("az ad group show --group $($g.id) --query '{name:displayName, securityEnabled:securityEnabled}'")
+        $groupCommands.Add("az ad group member add --group $($g.id) --member-id <user object ID>  # group owners, per pilot user")
+    }
+    if ($groupCommands.Count) { & $add 'group-members' 'Group owners' 'The sync copies direct members of each security group into the entitlement registry on its next run.' $groupCommands.ToArray() }
+    if ($Cfg.syncTimerEnabled -eq $false) {
+        & $add 'sync-timer' 'Pipeline (deployment identity)' 'syncTimerEnabled is false: set it to true in the configuration and rerun Stage 5 so membership is read on the timer.' @('# set "syncTimerEnabled": true, then run the pipeline from Stage 5')
+    }
+    return $steps.ToArray()
+}
+
+function Test-StgDeferredEntraGrants {
+    # Read-only Microsoft Graph checks of the deferred steps; each missing grant is a failed check, never a stop.
+    param($Cfg, $Stage1, $Stage4, [string[]]$StandbySyncPrincipalIds = @())
+    $checks = [Collections.Generic.List[object]]::new()
+    $check = { param([string]$name, [scriptblock]$test)
+        try { $r = & $test; $checks.Add([ordered]@{ check = $name; ok = [bool]$r.ok; detail = "$($r.detail)" }) }
+        catch { $checks.Add([ordered]@{ check = $name; ok = $false; detail = "$($_.Exception.Message)" }) }
+    }
+    $gwId = $Stage4.registrations.gatewayApi.appId; $resId = $Stage4.registrations.resolverApi.appId
+    $admId = if ($Cfg.stage1.includeAdmin) { $Stage4.admin.appId } else { $null }
+    foreach ($a in @($gwId, $resId) + @($admId | Where-Object { $_ })) {
+        & $check "service principal $a" { $sp = Get-StgGraph "servicePrincipals(appId='$a')?`$select=id"; @{ ok = [bool]$sp.id; detail = $sp.id } }
+    }
+    if ($admId) {
+        $script:admSp = $null
+        & $check "admin assignment required $admId" { $script:admSp = Get-StgGraph "servicePrincipals(appId='$admId')?`$select=id,appRoleAssignmentRequired,appRoles"; @{ ok = $script:admSp.appRoleAssignmentRequired -eq $true } }
+        $assigned = @(); try { if ($script:admSp) { $assigned = @((Get-StgGraph "servicePrincipals/$($script:admSp.id)/appRoleAssignedTo").value) } } catch { }
+        foreach ($pair in @(@{ ids = $Cfg.entra.adminEditors; role = 'CCOF.Projects.Write' }, @{ ids = $Cfg.entra.adminReaders; role = 'CCOF.Projects.Read' })) {
+            foreach ($u in @($pair.ids | Where-Object { $_ })) {
+                & $check "admin role $($pair.role) for $u" {
+                    $roleId = @($script:admSp.appRoles | Where-Object { $_.value -ceq $pair.role })[0].id
+                    @{ ok = [bool]($roleId -and @($assigned | Where-Object { $_.principalId -ieq $u -and $_.appRoleId -ieq $roleId }).Count) }
+                }
+            }
+        }
+    }
+    $graphSp = $null; try { $graphSp = Get-StgGraph "servicePrincipals(appId='$($script:GraphResourceAppId)')?`$select=id,appRoles" } catch { }
+    foreach ($syncId in @($Stage1.principals.sync) + @($StandbySyncPrincipalIds | Where-Object { $_ })) {
+        $held = @(); try { $held = @((Get-StgGraph "servicePrincipals/$syncId/appRoleAssignments").value) } catch { }
+        foreach ($perm in $script:SyncGraphPermissions) {
+            & $check "sync $syncId Graph $perm" {
+                $roleId = @($graphSp.appRoles | Where-Object { $_.value -ceq $perm })[0].id
+                @{ ok = [bool]($roleId -and @($held | Where-Object { $_.resourceId -ieq $graphSp.id -and $_.appRoleId -ieq $roleId }).Count) }
+            }
+        }
+    }
+    foreach ($g in @($Stage4.groups.Values)) {
+        & $check "group $($g.id) is a security group" { $grp = Get-StgGraph "groups/$($g.id)?`$select=id,securityEnabled"; @{ ok = $grp.securityEnabled -eq $true } }
+    }
+    return $checks.ToArray()
 }

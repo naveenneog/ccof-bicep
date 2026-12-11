@@ -325,6 +325,8 @@ $getApp = { $script:graphCalls++; [pscustomobject]@{ id = 'obj1'; spa = [pscusto
 $patch = { param($app, $merged) $script:graphCalls++; $script:patched = $merged }
 $r = Invoke-DrAdminRedirects -Stage4 @{ verification = 'manual'; admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null
 Check 'admin redirects: manual Stage 4 makes no Graph call and lists both URIs' ($script:graphCalls -eq 0 -and $r.mode -ceq 'manual' -and (@($r.redirects) -join ',') -ceq 'https://b/api/console,https://b/api/console-v3')
+$r = Invoke-DrAdminRedirects -Stage4 @{ verification = 'deferred'; admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null
+Check 'admin redirects: deferred Stage 4 (entra.deferGrants) makes no Graph call and hands over both URIs' ($script:graphCalls -eq 0 -and $r.mode -ceq 'deferred' -and (@($r.redirects) -join ',') -ceq 'https://b/api/console,https://b/api/console-v3')
 $r = Invoke-DrAdminRedirects -Stage4 @{ admin = @{ appId = 'adm' } } -AdminHost 'b' -GetApp $getApp -PatchApp $patch 6>$null
 Check 'admin redirects: Graph preview reads but does not patch' ($script:graphCalls -eq 1 -and $null -eq $script:patched)
 $r = Invoke-DrAdminRedirects -Stage4 @{ admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null

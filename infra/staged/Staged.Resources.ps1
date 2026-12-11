@@ -51,15 +51,30 @@ function Invoke-Stage0 {
         Assert-Stg (-not $missing.Count) "backend $($b.id) lacks deployments: $($missing -join ', ')"
         $report.backends += [ordered]@{ id = $b.id; account = $acct.name; publicNetworkAccess = $acct.properties.publicNetworkAccess; deployments = @($b.deploymentInferenceGeo.Keys) }
     }
-    $me = Get-StgGraph 'me?$select=id,userPrincipalName'
-    $report.operator = @{ id = $me.id; upn = $me.userPrincipalName }
-    foreach ($g in @($Cfg.groups | Where-Object { $_.groupId })) {
-        $grp = Get-StgGraph "groups/$($g.groupId)?`$select=id,displayName,securityEnabled"
-        Assert-Stg ($grp.securityEnabled -eq $true) "group $($g.groupId) is not a security group"
-    }
+    $report.entra = Get-StgStage0Entra $Cfg
+    $report.operator = $report.entra.operator
     $null = Write-StgEvidence 'stage0.json' $report
     $report | ConvertTo-Json -Depth 10 | Write-Host
     return $report
+}
+
+function Get-StgStage0Entra {
+    # The signed-in operator and the configured groups through Microsoft Graph. With entra.deferGrants the
+    # deploying identity is a CI/CD service principal (no /me) without Graph permission; the group checks
+    # move to the final Entra step (docs/CICD-ENTRA-LAST.md).
+    param($Cfg)
+    if (Test-StgEntraDeferred $Cfg) {
+        Write-Host "Stage 0: Microsoft Graph checks deferred (entra.deferGrants): the security-group type of $(@($Cfg.groups | Where-Object { $_.groupId }).Count) groups is checked in the final Entra step."
+        return [ordered]@{ mode = 'deferred'; operator = $null; groupsChecked = @() }
+    }
+    $me = Get-StgGraph 'me?$select=id,userPrincipalName'
+    $checked = @()
+    foreach ($g in @($Cfg.groups | Where-Object { $_.groupId })) {
+        $grp = Get-StgGraph "groups/$($g.groupId)?`$select=id,displayName,securityEnabled"
+        Assert-Stg ($grp.securityEnabled -eq $true) "group $($g.groupId) is not a security group"
+        $checked += $g.groupId
+    }
+    return [ordered]@{ mode = 'graph'; operator = @{ id = $me.id; upn = $me.userPrincipalName }; groupsChecked = $checked }
 }
 
 # ---------------------------------------------------------------- stage 1: resources only

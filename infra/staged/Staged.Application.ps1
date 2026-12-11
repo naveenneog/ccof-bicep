@@ -18,7 +18,7 @@ function New-StgQsContext {
 
 function Get-StgWorkbookGroups {
     param([Parameter(Mandatory)] $P, [Parameter(Mandatory)] $Stage4)
-    if ($Stage4 -is [Collections.IDictionary] -and $Stage4.Contains('verification') -and $Stage4.verification -ceq 'manual') {
+    if ($Stage4 -is [Collections.IDictionary] -and $Stage4.Contains('verification') -and $Stage4.verification -cin @('manual', 'deferred')) {
         foreach ($g in $P.groups) {
             $known = $Stage4.groups["$($g.projectId)/$($g.classification)"]
             if (-not $known -or [string]$known.id -ine [string]$g.groupId) {
@@ -148,10 +148,13 @@ function Get-StgStage7SnapshotPlan {
     # 'delegated': Stage 7 reads group membership with the operator's own Graph token and applies it.
     # 'sync-timer': entra.manualVerification means the operator has no Graph token (Conditional
     # Access); the sync identity's application permission reads the groups on its timer instead.
+    # entra.deferGrants: the same, and the timer succeeds once the Entra admin grants that permission.
     param($Cfg)
     $manual = $Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('manualVerification')
-    if (-not $manual) { return 'delegated' }
+    $deferred = Test-StgEntraDeferred $Cfg
+    if (-not $manual -and -not $deferred) { return 'delegated' }
     if ($Cfg.sync.mode -cne 'application-permission') {
+        if (-not $manual) { throw "deferred_grants_sync_mode: entra.deferGrants needs sync.mode application-permission; with $($Cfg.sync.mode) only the operator's Graph token could read the groups." }
         throw "manual_verification_sync_mode: entra.manualVerification needs sync.mode application-permission; with $($Cfg.sync.mode) only the operator's Graph token could read the groups."
     }
     return 'sync-timer'
@@ -168,7 +171,7 @@ function Invoke-Stage7 {
         Write-Host "preview: publish resolver, sync, reconciler$(if ($Cfg.stage1.includeAdmin) { ', admin' }) packages (OneDeploy), wait for their functions"
         Write-Host "preview: seed $(@($docs.projects).Count) projects and $(@($docs.backends).Count) backends through the sync app's registrySeed function"
         if ($snapshotPlan -ceq 'delegated') { Write-Host "preview: delegated snapshot of $(@($entra.groups.Values).Count) groups, applied through the sync app's snapshotApply function" }
-        else { Write-Host "preview: no delegated snapshot (entra.manualVerification); the sync timer reads $(@($entra.groups.Values).Count) groups with its Graph application permission" }
+        else { Write-Host "preview: no delegated snapshot (entra.manualVerification or entra.deferGrants); the sync timer reads $(@($entra.groups.Values).Count) groups with its Graph application permission" }
         Write-Host 'preview: write the client config.json for client.projectId/classification'
         return $null
     }
@@ -206,8 +209,8 @@ function Invoke-Stage7 {
         if ($LASTEXITCODE) { throw 'snapshot_apply_failed: infra/sync/Invoke-SnapshotApplyThroughFunction.ps1' }
         $result.snapshot = @{ sha256 = $sha; groups = @($entra.groups.Keys) }
     } else {
-        Write-Host 'no delegated snapshot (entra.manualVerification): the sync timer reads group membership with its Graph application permission'
-        $result.snapshot = @{ skipped = 'entra.manualVerification; sync timer (application-permission)'; groups = @($entra.groups.Keys) }
+        Write-Host 'no delegated snapshot (entra.manualVerification or entra.deferGrants): the sync timer reads group membership with its Graph application permission'
+        $result.snapshot = @{ skipped = 'entra.manualVerification or entra.deferGrants; sync timer (application-permission)'; groups = @($entra.groups.Keys) }
     }
     $client = Invoke-QsClient $ctx
     $null = & node (Join-Path $script:Repo 'client/bin/validate-config.mjs') $client.clientConfig

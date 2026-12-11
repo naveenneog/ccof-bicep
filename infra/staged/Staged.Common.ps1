@@ -164,6 +164,10 @@ function Read-StgConfig {
         }
     }
     if ($c.entra -is [Collections.IDictionary] -and $c.entra.Contains('manualVerification')) { foreach ($m in @(Get-StgManualEntraProblems $c)) { $problems.Add($m) } }
+    if ($c.entra -is [Collections.IDictionary] -and $c.entra.Contains('deferGrants')) {
+        if ($c.entra.deferGrants -isnot [bool]) { $problems.Add('entra.deferGrants must be true or false') }
+        elseif ($c.entra.deferGrants) { foreach ($m in @(Get-StgDeferredEntraProblems $c)) { $problems.Add($m) } }
+    }
     foreach ($n in @($entraNames | Where-Object { $_ })) { if ($n -notmatch '^[A-Za-z0-9 ._-]{1,120}$') { $problems.Add("Entra display name '$n' may hold only letters, digits, space . _ -") } }
     $fd = $c.stage1.foundry
     if ($fd -and $fd.create) {
@@ -638,14 +642,41 @@ function Get-StgManualEntraProblems {
     if ($mv -isnot [Collections.IDictionary]) { $p.Add('entra.manualVerification must be an object with confirmedBy and confirmedOn'); return $p.ToArray() }
     if (-not ($mv.confirmedBy -is [string] -and $mv.confirmedBy.Trim().Length)) { $p.Add('entra.manualVerification.confirmedBy must name who confirmed the Entra settings') }
     if (-not ($mv.confirmedOn -is [string] -and $mv.confirmedOn -match '^\d{4}-\d{2}-\d{2}$')) { $p.Add('entra.manualVerification.confirmedOn must be a yyyy-MM-dd date') }
+    foreach ($x in @(Get-StgNoGraphEntraProblems $Cfg 'entra.manualVerification')) { $p.Add($x) }
+    return $p.ToArray()
+}
+function Get-StgNoGraphEntraProblems {
+    # Without Graph, Stage 4 can record only configured IDs, and cannot create groups or add members.
+    param($Cfg, [string]$Label)
+    $p = [Collections.Generic.List[string]]::new()
     $existing = $Cfg.entra.existing ?? @{}
     $kinds = @('gatewayAppId', 'resolverAppId') + $(if ($Cfg.stage1.includeAdmin) { @('adminAppId') } else { @() })
-    foreach ($k in $kinds) { if (-not $existing[$k]) { $p.Add("entra.manualVerification requires entra.existing.$k") } }
+    foreach ($k in $kinds) { if (-not $existing[$k]) { $p.Add("$Label requires entra.existing.$k") } }
     foreach ($g in @($Cfg.groups)) {
-        if (-not $g.groupId) { $p.Add("entra.manualVerification requires groupId for group $($g.projectId)/$($g.classification)") }
-        if (@($g.members | Where-Object { $_ }).Count) { $p.Add("entra.manualVerification cannot add members to group $($g.projectId)/$($g.classification); group owners add them and members stays empty") }
+        if (-not $g.groupId) { $p.Add("$Label requires groupId for group $($g.projectId)/$($g.classification)") }
+        if (@($g.members | Where-Object { $_ }).Count) { $p.Add("$Label cannot add members to group $($g.projectId)/$($g.classification); group owners add them and members stays empty") }
     }
     return $p.ToArray()
+}
+function Get-StgDeferredEntraProblems {
+    # entra.deferGrants (docs/CICD-ENTRA-LAST.md): the deploying identity (a CI/CD service principal) has no
+    # Microsoft Graph permission. Stages 0-7 make no Graph call; the Entra admin runs the listed steps afterwards.
+    param($Cfg)
+    $p = [Collections.Generic.List[string]]::new()
+    foreach ($x in @(Get-StgNoGraphEntraProblems $Cfg 'entra.deferGrants')) { $p.Add($x) }
+    if ($Cfg.sync.mode -cne 'application-permission') { $p.Add('entra.deferGrants requires sync.mode application-permission: only the sync identity''s Graph permission can read the groups') }
+    foreach ($k in 'adminEditors', 'adminReaders') {
+        foreach ($u in @($Cfg.entra[$k] | Where-Object { $_ })) {
+            if ("$u" -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { $p.Add("entra.$k with entra.deferGrants must list user object IDs ('$u' is not an object ID; the pipeline identity is not a user)") }
+        }
+    }
+    return $p.ToArray()
+}
+function Test-StgEntraDeferred { param($Cfg) $Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('deferGrants') -and $Cfg.entra.deferGrants -eq $true }
+function Test-StgEntraNoGraph {
+    # entra.manualVerification or entra.deferGrants: no stage before the final Entra step calls Microsoft Graph.
+    param($Cfg)
+    ($Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('manualVerification')) -or (Test-StgEntraDeferred $Cfg)
 }
 
 function Get-StgArm { param([string]$Path, [string]$ApiVersion) Invoke-QsAz @('rest', '--method', 'get', '--url', "https://management.azure.com$Path`?api-version=$ApiVersion") }
