@@ -348,19 +348,23 @@ Assert-Contract ($allB.Contains('-SyncPrincipalId p-sync-b') -and $allB.Contains
 # Post-grant validation (read-only Graph, run by the Entra admin or a reader): reports each missing grant.
 $savedGraphFake = ${function:Get-StgGraph}
 $script:valGraph = @{
-    'servicePrincipals(appId=''a-gw'')' = @{ id = 'sp-gw' }; 'servicePrincipals(appId=''a-res'')' = @{ id = 'sp-res' }
-    'servicePrincipals(appId=''a-adm'')' = @{ id = 'sp-adm'; appRoleAssignmentRequired = $true; appRoles = @(@{ id = 'r-read'; value = 'CCOF.Projects.Read' }, @{ id = 'r-write'; value = 'CCOF.Projects.Write' }) }
+    'sp:a-gw' = @{ id = 'sp-gw' }; 'sp:a-res' = @{ id = 'sp-res' }
+    'sp:a-adm' = @{ id = 'sp-adm'; appRoleAssignmentRequired = $true; appRoles = @(@{ id = 'r-read'; value = 'CCOF.Projects.Read' }, @{ id = 'r-write'; value = 'CCOF.Projects.Write' }) }
     'servicePrincipals/sp-adm/appRoleAssignedTo' = @{ value = @(@{ principalId = '00000000-0000-4000-8000-0000000000e1'; appRoleId = 'r-write' }) }
-    'servicePrincipals(appId=''00000003-0000-0000-c000-000000000000'')' = @{ id = 'sp-graph'; appRoles = @(@{ id = 'gr-gm'; value = 'GroupMember.Read.All' }, @{ id = 'gr-u'; value = 'User.Read.All' }, @{ id = 'gr-a'; value = 'Application.Read.All' }) }
+    'sp:00000003-0000-0000-c000-000000000000' = @{ id = 'sp-graph'; appRoles = @(@{ id = 'gr-gm'; value = 'GroupMember.Read.All' }, @{ id = 'gr-u'; value = 'User.Read.All' }, @{ id = 'gr-a'; value = 'Application.Read.All' }) }
     'servicePrincipals/p-sync/appRoleAssignments' = @{ value = @(@{ resourceId = 'sp-graph'; appRoleId = 'gr-gm' }, @{ resourceId = 'sp-graph'; appRoleId = 'gr-u' }) }
     'groups/g-1' = @{ id = 'g-1'; securityEnabled = $true }
 }
-function Get-StgGraph { param([string]$Path) $key = ($Path -split '\?')[0]; if ($script:valGraph.Contains($key)) { return $script:valGraph[$key] }; throw "Request_ResourceNotFound (fake): $Path" }
+# The fake keeps Invoke-QsAz's guard: an argument with ( ) | & < > ^ or " is refused before az runs (found live in infysim).
+function Get-StgGraph { param([string]$Path)
+    if ($Path -match '[()|&<>^"]') { throw "refused az argument with a shell metacharacter: $Path" }
+    if ($Path -match "^servicePrincipals\?\`$filter=appId eq '([^']+)'") { $sp = $script:valGraph["sp:$($Matches[1])"]; return @{ value = @($sp | Where-Object { $_ }) } }
+    $key = ($Path -split '\?')[0]; if ($script:valGraph.Contains($key)) { return $script:valGraph[$key] }; throw "Request_ResourceNotFound (fake): $Path" }
 $val = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d)
 $failed = @($val | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
 Assert-Contract ($failed.Count -eq 2 -and ($failed -join ' ') -match 'Application\.Read\.All' -and ($failed -join ' ') -match '0000000000e2') "Post-grant validation must report exactly the missing sync permission and reader assignment. failed: $($failed -join '; ')"
 Assert-Contract (@($val | Where-Object { $_.ok -and $_.check -match 'service principal a-gw' }).Count -eq 1 -and @($val | Where-Object { $_.ok -and $_.check -match 'group g-1' }).Count -eq 1) 'Post-grant validation must pass the grants that exist.'
-$script:valGraph.Remove('servicePrincipals(appId=''a-res'')')
+$script:valGraph.Remove('sp:a-res')
 $failed = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
 Assert-Contract (($failed -join ' ') -match 'service principal a-res') 'Post-grant validation must report a missing enterprise application as a failed check, not stop.'
 ${function:Get-StgGraph} = $savedGraphFake

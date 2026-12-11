@@ -291,14 +291,16 @@ function Test-StgDeferredEntraGrants {
         try { $r = & $test; $checks.Add([ordered]@{ check = $name; ok = [bool]$r.ok; detail = "$($r.detail)" }) }
         catch { $checks.Add([ordered]@{ check = $name; ok = $false; detail = "$($_.Exception.Message)" }) }
     }
+    # $filter alone, not servicePrincipals(appId='...') or a second &$select: Invoke-QsAz refuses ( ) and &.
+    $spByAppId = { param([string]$AppId) @((Get-StgGraph "servicePrincipals?`$filter=appId eq '$AppId'").value) | Select-Object -First 1 }
     $gwId = $Stage4.registrations.gatewayApi.appId; $resId = $Stage4.registrations.resolverApi.appId
     $admId = if ($Cfg.stage1.includeAdmin) { $Stage4.admin.appId } else { $null }
     foreach ($a in @($gwId, $resId) + @($admId | Where-Object { $_ })) {
-        & $check "service principal $a" { $sp = Get-StgGraph "servicePrincipals(appId='$a')?`$select=id"; @{ ok = [bool]$sp.id; detail = $sp.id } }
+        & $check "service principal $a" { $sp = & $spByAppId $a; @{ ok = [bool]$sp.id; detail = $sp.id } }
     }
     if ($admId) {
         $script:admSp = $null
-        & $check "admin assignment required $admId" { $script:admSp = Get-StgGraph "servicePrincipals(appId='$admId')?`$select=id,appRoleAssignmentRequired,appRoles"; @{ ok = $script:admSp.appRoleAssignmentRequired -eq $true } }
+        & $check "admin assignment required $admId" { $script:admSp = & $spByAppId $admId; @{ ok = $script:admSp.appRoleAssignmentRequired -eq $true } }
         $assigned = @(); try { if ($script:admSp) { $assigned = @((Get-StgGraph "servicePrincipals/$($script:admSp.id)/appRoleAssignedTo").value) } } catch { }
         foreach ($pair in @(@{ ids = $Cfg.entra.adminEditors; role = 'CCOF.Projects.Write' }, @{ ids = $Cfg.entra.adminReaders; role = 'CCOF.Projects.Read' })) {
             foreach ($u in @($pair.ids | Where-Object { $_ })) {
@@ -309,7 +311,7 @@ function Test-StgDeferredEntraGrants {
             }
         }
     }
-    $graphSp = $null; try { $graphSp = Get-StgGraph "servicePrincipals(appId='$($script:GraphResourceAppId)')?`$select=id,appRoles" } catch { }
+    $graphSp = $null; try { $graphSp = & $spByAppId $script:GraphResourceAppId } catch { }
     foreach ($syncId in @($Stage1.principals.sync) + @($StandbySyncPrincipalIds | Where-Object { $_ })) {
         $held = @(); try { $held = @((Get-StgGraph "servicePrincipals/$syncId/appRoleAssignments").value) } catch { }
         foreach ($perm in $script:SyncGraphPermissions) {

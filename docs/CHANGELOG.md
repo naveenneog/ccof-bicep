@@ -29,6 +29,7 @@
   0-7 and DR region B. Every job resumes from the blob state. They end with the manual Entra steps
   artifact and a post-grant validation job. Private endpoints need a self-hosted runner or agent
   inside the VNet. Invoke-StagedPipeline.ps1 -SyncOnly pull|push moves the DR standby state as well.
+- fix(staged): `Invoke-EntraFinalize.ps1 -Validate` looks up service principals with `$filter=appId eq '<id>'`. The `servicePrincipals(appId='<id>')` form was refused by the Azure CLI argument guard, which rejects parentheses, so every enterprise application showed as missing. Found in the infysim lab.
 
 ## Unreleased - Stage 3 routing grant readback
 
