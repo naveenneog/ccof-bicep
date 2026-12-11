@@ -1,5 +1,14 @@
 # Current work
 
+## CI/CD with the Entra grants last (branch feat/cicd-entra-last)
+
+**Packet:** CICD-ENTRA-LAST ([CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md)). Acceptance: with ntra.deferGrants: true
+a Graph-less pipeline identity runs Stages 0-7 and DR; Invoke-EntraFinalize.ps1 lists and validates the Entra
+admin steps; Invoke-StagedPipeline.ps1 resumes from blob state; GitHub Actions and Azure DevOps templates gate
+with approvals; TLS 1.3 is configurable. Commits 304f2f7 (deferGrants), cc94ecf (resumable pipeline),
+7b02b6 (TLS) and the templates commit. Proof: pwsh scripts/run-tests.ps1 with an isolated logged-out
+AZURE_CONFIG_DIR. Not merged. Open: the APIM backend Tls13 key is unverified live, and no live pipeline run has
+happened (infysim checks were read-only).
 ## Admin self-service operations
 
 **Packet:** ADMIN-SELF-SERVICE, ADR 0041; implementation committed, release blocked. Acceptance: routing publication

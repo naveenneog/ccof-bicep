@@ -1,0 +1,224 @@
+name: deploy
+
+# CCOF end-to-end deployment from the customer's private repository (docs/CICD-ENTRA-LAST.md).
+# Stages 0-7 and DR region B run with entra.deferGrants: true, so the pipeline identity needs no Microsoft Graph
+# permission. Each environment below is a manual-approval gate (Settings > Environments > Required reviewers).
+# Every job resumes from the stage state in the blob container (vars.CCOF_STATE_URL), so a rerun after a failure or
+# a rejected approval skips the stages already verified.
+#
+# Sign-in: OpenID Connect federated credential (azure/login, no secret). Federated credential subject per
+# environment: repo:<org>/<repo>:environment:<name>. Variables (environment or repository):
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID  pipeline identity (Contributor on the RG; Stage 3 needs
+#                                                            Role Based Access Control Administrator, see runbook)
+#   CCOF_STATE_URL      https://<account>.blob.core.windows.net/<container>/<env>  (Storage Blob Data Contributor)
+#   CCOF_RUNS_ON        JSON runner labels. Private endpoints (functionsPublicNetworkAccess Disabled, private Cosmos,
+#                       Stage 6-7 and DR Network/Code) need a self-hosted runner inside the VNet, e.g.
+#                       ["self-hosted","ccof-vnet"]. Default "ubuntu-latest" works only for public endpoints.
+#   ENTRA_VALIDATOR_CLIENT_ID  optional: identity with Graph Application.Read.All + GroupMember.Read.All for the
+#                       post-grant validation job; without it the Entra admin runs the same command locally.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment prefix (GitHub environments <env>-preview, <env>-apply, <env>-gate-rbac, <env>-gate-network, <env>-gate-entra)'
+        type: string
+        required: true
+      config_path:
+        description: 'Primary staged configuration (entra.deferGrants: true)'
+        type: string
+        default: deploy/prod/staged.config.json
+      dr_config_path:
+        description: 'DR configuration (infra/dr/dr.config.example.json shape); empty = single region'
+        type: string
+        default: ''
+      apply:
+        description: 'Apply (false = preview the next pending stage only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ccof-deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  CONFIG: ${{ inputs.config_path }}
+  STATE_DIR: ${{ github.workspace }}/.ccof-state/primary
+
+jobs:
+  preflight:
+    name: Stage 0 (read-only checks)
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-preview
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - name: Stage 0
+        shell: pwsh
+        run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 0 -Apply
+
+  foundation:
+    name: Stages 1-2 (resources, schema)
+    needs: preflight
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-apply
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - shell: pwsh
+        run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 1,2 -Apply:$${{ inputs.apply }}
+
+  runtime-grants:
+    name: Stage 3 (Azure RBAC and Cosmos data-plane grants)
+    needs: foundation
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    # Approver confirms the role assignments in the preview; AZURE_CLIENT_ID here may be a separate RBAC identity.
+    environment: ${{ inputs.environment }}-gate-rbac
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - shell: pwsh
+        run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 3 -Apply:$${{ inputs.apply }}
+
+  configuration:
+    name: Stages 4-5 (Entra record without Graph, configuration)
+    needs: runtime-grants
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-apply
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - shell: pwsh
+        run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 4,5 -Apply:$${{ inputs.apply }}
+
+  network-and-code:
+    name: Stages 6-7 (network verify, code and data)
+    needs: configuration
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    # Approver confirms the customer network is built (network.mode verify) and the runner reaches the private endpoints.
+    environment: ${{ inputs.environment }}-gate-network
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - shell: pwsh
+        run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 6,7 -Apply:$${{ inputs.apply }}
+
+  dr-standby:
+    name: DR region B (standby phases)
+    needs: network-and-code
+    if: inputs.dr_config_path != ''
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-apply
+    env:
+      DR_CONFIG: ${{ inputs.dr_config_path }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - run: az bicep install
+      - name: DR phases (each resumable; state in the container under /dr)
+        shell: pwsh
+        run: |
+          $dr = Get-Content -Raw $env:DR_CONFIG | ConvertFrom-Json
+          function Resolve-DrPath([string]$Path) { if ([IO.Path]::IsPathRooted($Path)) { $Path } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $env:DR_CONFIG -Parent) $Path)) } }
+          # standby.stagedStateDirectory is where region B reads the primary state: pull the primary blob state there.
+          $primaryState = Resolve-DrPath $dr.standby.stagedStateDirectory
+          $standbyState = Resolve-DrPath $dr.standby.stateDirectory
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $primaryState -StateUrl '${{ vars.CCOF_STATE_URL }}'
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standbyState -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+          try {
+            # The DR configuration omits "entra" under deferGrants: Invoke-DrPrerequisites then makes no Graph read.
+            pwsh -NoProfile -File infra/dr/Invoke-DrPrerequisites.ps1 -ConfigPath $env:DR_CONFIG
+            if ($LASTEXITCODE) { throw 'DR prerequisites failed' }
+            foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
+              $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $env:DR_CONFIG)
+              if ('${{ inputs.apply }}' -eq 'true' -and $phase -ne 'Verify') { $a += '-Apply' }
+              pwsh @a
+              if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
+            }
+          } finally {
+            ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly push -StateDirectory $standbyState -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+          }
+
+  entra-steps:
+    name: Manual Entra steps (for the customer's Entra admin)
+    needs: [network-and-code, dr-standby]
+    if: always() && inputs.apply && needs.network-and-code.result == 'success' && needs.dr-standby.result != 'failure'
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-preview
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - name: Write the commands (no Graph call)
+        shell: pwsh
+        run: |
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}'
+          $standby = @()
+          if ('${{ inputs.dr_config_path }}') {
+            $dr = Get-Content -Raw '${{ inputs.dr_config_path }}' | ConvertFrom-Json
+            $sd = [string]$dr.standby.stateDirectory
+            $standby = @(if ([IO.Path]::IsPathRooted($sd)) { $sd } else { [IO.Path]::GetFullPath((Join-Path (Split-Path '${{ inputs.dr_config_path }}' -Parent) $sd)) })
+            ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby[0] -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+          }
+          ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StandbyStateDirectory $standby -OutputPath entra-steps.md
+          Get-Content entra-steps.md | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with: { name: entra-steps, path: 'entra-steps.*' }
+
+  post-grant-validate:
+    name: Post-grant validation (after the Entra admin ran the steps)
+    needs: entra-steps
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    # Required reviewers: the Entra admin approves only after running entra-steps.md.
+    environment: ${{ inputs.environment }}-gate-entra
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: azure/login@v2
+        if: vars.ENTRA_VALIDATOR_CLIENT_ID != ''
+        with: { client-id: '${{ vars.ENTRA_VALIDATOR_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - name: Validate the grants (read-only Graph)
+        if: vars.ENTRA_VALIDATOR_CLIENT_ID != ''
+        shell: pwsh
+        run: |
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}'
+          ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -Validate
+      - name: Without a validator identity
+        if: vars.ENTRA_VALIDATOR_CLIENT_ID == ''
+        shell: pwsh
+        run: |
+          @(
+            '### Post-grant validation is run by the Entra admin',
+            '```powershell',
+            "pwsh -File infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory <downloaded state> -Validate",
+            '```',
+            'Then Stage 8 acceptance as a pilot user (needs a user token; not the pipeline identity):',
+            '```powershell',
+            "pwsh -File infra/staged/Invoke-StagedDeployment.ps1 -Stage 8 -ConfigPath $env:CONFIG -Apply",
+            '```') | Add-Content $env:GITHUB_STEP_SUMMARY

@@ -1,0 +1,51 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+    Offline contract tests for the customer CI/CD templates (.github/workflows/deploy.yml and
+    pipelines/azure-pipelines.yml): secretless sign-in, approval gates, resumable stages through
+    Invoke-StagedPipeline.ps1, DR region B, the manual Entra steps last, and post-grant validation.
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$passed = 0
+function Assert-Contract([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message }; $script:passed++ }
+
+$gh = Get-Content -Raw (Join-Path $root '.github/workflows/deploy.yml')
+$ado = Get-Content -Raw (Join-Path $root 'pipelines/azure-pipelines.yml')
+
+# GitHub Actions: OIDC only, no client secret, a concurrency group per environment (one writer to the blob state).
+Assert-Contract ($gh -match '(?m)^\s+id-token:\s*write' -and $gh -match 'azure/login@v2' -and $gh -match 'client-id:') 'deploy.yml must sign in with OIDC (id-token: write, azure/login client-id).'
+Assert-Contract ($gh -notmatch '(?i)client-secret|creds:\s*\$\{\{\s*secrets') 'deploy.yml must not use a client secret.'
+Assert-Contract ($gh -match '(?m)^concurrency:\s*\n\s+group:.*inputs\.environment' -and $gh -match 'cancel-in-progress:\s*false') 'deploy.yml must serialize runs per environment without cancelling a running deployment.'
+foreach ($gate in 'gate-rbac', 'gate-network', 'gate-entra') {
+    Assert-Contract ($gh -match "environment:\s*\$\{\{\s*inputs\.environment\s*\}\}-$gate") "deploy.yml must gate with the $gate environment (required reviewers)."
+}
+foreach ($stages in '-Stages 0 ', '-Stages 1,2 ', '-Stages 3 ', '-Stages 4,5 ', '-Stages 6,7 ') {
+    Assert-Contract ($gh.Contains($stages) -and $ado.Contains($stages)) "Both templates must run Invoke-StagedPipeline $stages."
+}
+Assert-Contract (([regex]::Matches($gh, "Invoke-StagedPipeline\.ps1 -ConfigPath [^\n]*-StateUrl '\$\{\{ vars\.CCOF_STATE_URL \}\}'")).Count -eq 5) 'Every deploy.yml stage job must resume from the blob state URL.'
+
+# Azure DevOps: workload identity service connection, ManualValidation in agentless jobs.
+Assert-Contract (([regex]::Matches($ado, 'task: ManualValidation@1')).Count -eq 3 -and ([regex]::Matches($ado, 'pool: server')).Count -eq 3) 'azure-pipelines.yml must have three ManualValidation gates in agentless jobs.'
+Assert-Contract ($ado -match 'onTimeout: reject' -and $ado -notmatch 'onTimeout: resume') 'A ManualValidation timeout must reject, never resume.'
+Assert-Contract (([regex]::Matches($ado, "Invoke-StagedPipeline\.ps1 -ConfigPath [^\n]*-StateUrl '\$\(ccofStateUrl\)'")).Count -eq 5) 'Every azure-pipelines.yml stage job must resume from the blob state URL.'
+
+foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
+    $name, $text = $pair
+    # Order: Stage 3 gate before Stage 3, network gate before Stages 6-7, steps after DR, validation after the Entra gate.
+    $i = @{ rbac = $text.IndexOf('gate-rbac'); s3 = $text.IndexOf('-Stages 3 '); net = $text.IndexOf('gate-network'); s67 = $text.IndexOf('-Stages 6,7 ')
+        dr = $text.IndexOf('Invoke-DrStandby.ps1'); steps = $text.IndexOf('Invoke-EntraFinalize.ps1'); entra = $text.IndexOf('gate-entra'); validate = $text.IndexOf('-Validate') }
+    if ($name -ceq 'deploy.yml') { $i.rbac = $text.IndexOf('}}-gate-rbac'); $i.net = $text.IndexOf('}}-gate-network'); $i.entra = $text.IndexOf('}}-gate-entra') }
+    if ($name -ceq 'azure-pipelines.yml') { $i.rbac = $text.IndexOf('job: gate_rbac'); $i.net = $text.IndexOf('job: gate_network'); $i.entra = $text.IndexOf('job: gate_entra') }
+    Assert-Contract (($i.Values | Where-Object { $_ -lt 0 }).Count -eq 0) "$name is missing a job: $(($i.GetEnumerator() | Where-Object { $_.Value -lt 0 } | ForEach-Object Key) -join ', ')"
+    Assert-Contract ($i.rbac -lt $i.s3 -and $i.net -lt $i.s67 -and $i.s67 -lt $i.dr -and $i.dr -lt $i.steps -and $i.steps -lt $i.entra -and $i.entra -lt $i.validate) "$name must order: gate, Stage 3, gate, Stages 6-7, DR, Entra steps, Entra gate, validation."
+    Assert-Contract ($text -match 'Invoke-DrPrerequisites\.ps1' -and $text -match 'standby\.stagedStateDirectory' -and $text -match '-SyncOnly push -StateDirectory \$standbyState') "$name DR job must read the primary state where region B expects it and push its own state."
+    Assert-Contract ($text -match 'Invoke-EntraFinalize\.ps1 [^\n]*-StandbyStateDirectory \$standby [^\n]*-OutputPath') "$name must write the manual Entra steps for both regions."
+    Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
+}
+
+# The public CI stays offline: no cloud sign-in leaks into it.
+$public = Get-Content -Raw (Join-Path $root '.github/workflows/public-ci.yml')
+Assert-Contract ($public -notmatch 'azure/login|id-token') 'public-ci.yml must stay offline.'
+
+Write-Host "CI/CD templates: $passed checks passed (OIDC, gates, resume, DR, Entra steps last, validation). No Azure calls."

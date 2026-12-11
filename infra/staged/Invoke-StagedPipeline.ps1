@@ -9,6 +9,7 @@
     same dependency outputs). Otherwise it runs as `Invoke-StagedDeployment.ps1 -Stage <n> -Apply` in a child
     process. The state is pushed after every stage, including a failed one, so the next run resumes there.
     Without -Apply only the first pending stage is previewed, because later stages read its outputs.
+    -SyncOnly pull|push moves any state directory (DR standby) without running a stage.
     -StateUrl https://<account>.blob.core.windows.net/<container>[/<prefix>] uses Entra ID auth
     (--auth-mode login): the pipeline identity needs Storage Blob Data Contributor on the container.
 
@@ -23,11 +24,12 @@ param(
     [ValidateRange(0, 8)] [int[]]$Stages = @(0, 1, 2, 3, 4, 5, 6, 7),
     [string]$StateUrl,
     [switch]$Apply,
+    [ValidateSet('pull', 'push')] [string]$SyncOnly,
     [switch]$DotSourceOnly
 )
 $ErrorActionPreference = 'Stop'
 # Dot-sourcing the driver runs its param block in this scope: keep ours.
-$pipelineArgs = @{ ConfigPath = $ConfigPath; StateDirectory = $StateDirectory; Stages = $Stages; StateUrl = $StateUrl; Apply = [bool]$Apply; DotSourceOnly = [bool]$DotSourceOnly }
+$pipelineArgs = @{ ConfigPath = $ConfigPath; StateDirectory = $StateDirectory; Stages = $Stages; StateUrl = $StateUrl; Apply = [bool]$Apply; SyncOnly = $SyncOnly; DotSourceOnly = [bool]$DotSourceOnly }
 . (Join-Path $PSScriptRoot 'Invoke-StagedDeployment.ps1') -DotSourceOnly
 $ErrorActionPreference = 'Stop'
 
@@ -47,7 +49,8 @@ function Invoke-StgPipelineAz { param([string[]]$Arguments)
 function Sync-StgPipelineState {
     param([ValidateSet('pull', 'push')] [string]$Direction, [string]$StateUrl, [string]$StateDirectory, [scriptblock]$RunAz = ${function:Invoke-StgPipelineAz})
     $t = ConvertFrom-StgStateUrl $StateUrl
-    foreach ($file in @('state.json', 'entra-finalize.json')) {
+    # Primary: state.json and entra-finalize.json. DR region B (standby.stateDirectory): its phase files too.
+    foreach ($file in @('state.json', 'entra-finalize.json', 'cosmos-capacity.json', 'cosmos-locations.json', 'cosmos-throughput-preview.json', 'frontdoor-state.json', 'frontdoor-origin-private.json')) {
         $blob = if ($t.prefix) { "$($t.prefix)/$file" } else { $file }
         $local = Join-Path $StateDirectory $file
         $common = @('--account-name', $t.account, '--container-name', $t.container, '--name', $blob, '--auth-mode', 'login')
@@ -88,6 +91,13 @@ function Invoke-StgPipeline {
 }
 
 if ($pipelineArgs.DotSourceOnly) { return }
+# -SyncOnly pull|push: move another state directory (for example DR standby.stateDirectory) to or from the container.
+if ($pipelineArgs.SyncOnly) {
+    if (-not $pipelineArgs.StateUrl -or -not $pipelineArgs.StateDirectory) { throw 'Usage: -SyncOnly pull|push -StateDirectory <dir> -StateUrl <blob container URL>' }
+    New-Item -ItemType Directory -Force -Path $pipelineArgs.StateDirectory | Out-Null
+    Sync-StgPipelineState -Direction $pipelineArgs.SyncOnly -StateUrl $pipelineArgs.StateUrl -StateDirectory ([IO.Path]::GetFullPath($pipelineArgs.StateDirectory))
+    return
+}
 if (-not $pipelineArgs.ConfigPath) { throw 'Usage: -ConfigPath <staged.config.json> [-Stages 0,1,...] [-StateUrl <blob container URL>] [-Apply]' }
 $cfg = Read-StgConfig $pipelineArgs.ConfigPath
 $script:StateDir = if ($pipelineArgs.StateDirectory) { [IO.Path]::GetFullPath($pipelineArgs.StateDirectory) } else { Join-Path (Split-Path $cfg.__path -Parent) '.staged-state' }

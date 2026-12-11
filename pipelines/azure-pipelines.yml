@@ -1,0 +1,230 @@
+# CCOF end-to-end deployment for Azure DevOps (docs/CICD-ENTRA-LAST.md). Same scripts and blob state as
+# .github/workflows/deploy.yml; ManualValidation@1 in agentless server jobs are the approval gates.
+#
+# Service connection: Azure Resource Manager, workload identity federation (no secret). Variables (variable
+# group ccof-<env>):
+#   azureServiceConnection   ARM service connection of the pipeline identity
+#   ccofStateUrl             https://<account>.blob.core.windows.net/<container>/<env> (Storage Blob Data Contributor)
+#   approvers                users/groups notified by ManualValidation
+#   entraValidatorConnection optional service connection with Graph Application.Read.All + GroupMember.Read.All
+# Private endpoints (functionsPublicNetworkAccess Disabled, private Cosmos, Stages 6-7, DR Network/Code) need a
+# self-hosted agent pool inside the VNet: set agentPool to it. Microsoft-hosted agents work only for public endpoints.
+# Every job resumes from the stage state in the blob container, so a rerun skips the stages already verified.
+
+trigger: none
+pr: none
+
+parameters:
+  - name: environment
+    type: string
+  - name: configPath
+    type: string
+    default: deploy/prod/staged.config.json
+  - name: drConfigPath
+    type: string
+    default: ' '
+  - name: apply
+    type: boolean
+    default: false
+  - name: agentPool
+    type: string
+    default: ccof-vnet
+
+variables:
+  - group: ccof-${{ parameters.environment }}
+  - name: stateDir
+    value: $(Pipeline.Workspace)/ccof-state/primary
+
+stages:
+  - stage: deploy
+    displayName: Stages 0-7 and DR (Entra grants deferred)
+    jobs:
+      - job: preflight
+        displayName: Stage 0 (read-only checks)
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)' -Stages 0 -Apply
+
+      - job: foundation
+        displayName: Stages 1-2 (resources, schema)
+        dependsOn: preflight
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)' -Stages 1,2 -Apply:$${{ parameters.apply }}
+
+      - job: gate_rbac
+        displayName: 'Approve: Stage 3 role assignments'
+        dependsOn: foundation
+        pool: server
+        timeoutInMinutes: 4320
+        steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 4320
+            inputs:
+              notifyUsers: $(approvers)
+              instructions: Review the Stage 3 preview (Azure RBAC and Cosmos data-plane grants), then resume.
+              onTimeout: reject
+
+      - job: runtime_grants
+        displayName: Stage 3 (Azure RBAC and Cosmos data-plane grants)
+        dependsOn: gate_rbac
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)' -Stages 3 -Apply:$${{ parameters.apply }}
+
+      - job: configuration
+        displayName: Stages 4-5 (Entra record without Graph, configuration)
+        dependsOn: runtime_grants
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)' -Stages 4,5 -Apply:$${{ parameters.apply }}
+
+      - job: gate_network
+        displayName: 'Approve: customer network ready'
+        dependsOn: configuration
+        pool: server
+        timeoutInMinutes: 4320
+        steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 4320
+            inputs:
+              notifyUsers: $(approvers)
+              instructions: Confirm the private endpoints, DNS and routes exist (network.mode verify) and this agent pool reaches them.
+              onTimeout: reject
+
+      - job: network_and_code
+        displayName: Stages 6-7 (network verify, code and data)
+        dependsOn: gate_network
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)' -Stages 6,7 -Apply:$${{ parameters.apply }}
+
+      - ${{ if ne(trim(parameters.drConfigPath), '') }}:
+          - job: dr_standby
+            displayName: DR region B (standby phases)
+            dependsOn: network_and_code
+            pool: { name: '${{ parameters.agentPool }}' }
+            timeoutInMinutes: 360
+            steps:
+              - checkout: self
+              - task: NodeTool@0
+                inputs: { versionSpec: '22.x' }
+              - task: AzureCLI@2
+                inputs:
+                  azureSubscription: $(azureServiceConnection)
+                  scriptType: pscore
+                  scriptLocation: inlineScript
+                  inlineScript: |
+                    $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                    $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                    function Resolve-DrPath([string]$Path) { if ([IO.Path]::IsPathRooted($Path)) { $Path } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $Path)) } }
+                    # standby.stagedStateDirectory is where region B reads the primary state: pull the primary blob state there.
+                    $primaryState = Resolve-DrPath $dr.standby.stagedStateDirectory
+                    $standbyState = Resolve-DrPath $dr.standby.stateDirectory
+                    ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $primaryState -StateUrl '$(ccofStateUrl)'
+                    ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standbyState -StateUrl '$(ccofStateUrl)/dr'
+                    try {
+                      # The DR configuration omits "entra" under deferGrants: no Graph read in the prerequisites.
+                      pwsh -NoProfile -File infra/dr/Invoke-DrPrerequisites.ps1 -ConfigPath $drConfig
+                      if ($LASTEXITCODE) { throw 'DR prerequisites failed' }
+                      foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
+                        $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $drConfig)
+                        if ('${{ parameters.apply }}' -eq 'True' -and $phase -ne 'Verify') { $a += '-Apply' }
+                        pwsh @a
+                        if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
+                      }
+                    } finally {
+                      ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly push -StateDirectory $standbyState -StateUrl '$(ccofStateUrl)/dr'
+                    }
+
+      - job: entra_steps
+        displayName: Manual Entra steps (for the customer's Entra admin)
+        ${{ if ne(trim(parameters.drConfigPath), '') }}:
+          dependsOn: [network_and_code, dr_standby]
+        ${{ else }}:
+          dependsOn: network_and_code
+        condition: and(succeeded(), eq('${{ parameters.apply }}', 'True'))
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(azureServiceConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: |
+                ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
+                $standby = @()
+                $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                if ($drConfig) {
+                  $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                  $sd = [string]$dr.standby.stateDirectory
+                  $standby = @(if ([IO.Path]::IsPathRooted($sd)) { $sd } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $sd)) })
+                  ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby[0] -StateUrl '$(ccofStateUrl)/dr'
+                }
+                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StandbyStateDirectory $standby -OutputPath '$(Build.ArtifactStagingDirectory)/entra-steps.md'
+                Write-Host "##vso[task.uploadsummary]$(Build.ArtifactStagingDirectory)/entra-steps.md"
+          - publish: $(Build.ArtifactStagingDirectory)
+            artifact: entra-steps
+
+      - job: gate_entra
+        displayName: 'Approve: Entra admin ran entra-steps.md'
+        dependsOn: entra_steps
+        pool: server
+        timeoutInMinutes: 43200
+        steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 43200
+            inputs:
+              notifyUsers: $(approvers)
+              instructions: Download the entra-steps artifact, have the Entra admin run every command, then resume for validation.
+              onTimeout: reject
+
+      - job: post_grant_validate
+        displayName: Post-grant validation (read-only Graph)
+        dependsOn: gate_entra
+        condition: and(succeeded(), ne(variables['entraValidatorConnection'], ''))
+        pool: { name: '${{ parameters.agentPool }}' }
+        steps:
+          - checkout: self
+          - task: AzureCLI@2
+            inputs:
+              azureSubscription: $(entraValidatorConnection)
+              scriptType: pscore
+              scriptLocation: inlineScript
+              inlineScript: |
+                ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
+                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -Validate
+                # Stage 8 acceptance needs a pilot user's token: run it interactively, not from this identity.

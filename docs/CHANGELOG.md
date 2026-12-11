@@ -17,6 +17,18 @@
   `state.json` to a blob container (`-StateUrl`, Entra ID auth) after every stage, including a failed
   one, so the next pipeline run resumes where the last one stopped. A changed stage reruns along with
   its dependents.
+- feat(staged): TLS 1.3 for production, set in configuration (defaults unchanged). stage1.minTlsVersion: '1.3'
+  sets siteConfig.minTlsVersion on every Function App, in region A and in DR region B.
+  stage1.apimBackendTls13: true sets the APIM gateway custom property
+  Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls13. That key is not
+  in the 2024-05-01 REST reference, so treat it as unverified. Client-side TLS 1.3 is already on for every
+  APIM tier and for Front Door. Front Door's minimum TLS policy applies only to custom domains, which the
+  DR profile does not use. Stage 1 is create-only, so set these before the first deployment.
+- feat(cicd): .github/workflows/deploy.yml (OIDC with environments as approval gates) and
+  pipelines/azure-pipelines.yml (workload identity federation with ManualValidation@1) run Stages
+  0-7 and DR region B. Every job resumes from the blob state. They end with the manual Entra steps
+  artifact and a post-grant validation job. Private endpoints need a self-hosted runner or agent
+  inside the VNet. Invoke-StagedPipeline.ps1 -SyncOnly pull|push moves the DR standby state as well.
 
 ## Unreleased - Stage 3 routing grant readback
 

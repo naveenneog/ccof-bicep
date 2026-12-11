@@ -72,6 +72,11 @@ try {
     $script:azCalls.Clear()
     Sync-StgPipelineState -Direction pull -StateUrl 'https://ccofstate.blob.core.windows.net/staged-state/prod' -StateDirectory $dir -RunAz $fakeAzExists
     Assert-Contract (@($script:azCalls | Where-Object { $_ -match 'storage blob download' -and $_ -match '--name prod/state.json' }).Count -eq 1) 'Pull must download an existing state.json.'
+    # DR region B keeps its phase state in more files (standby.stateDirectory); -SyncOnly moves them too.
+    Set-Content (Join-Path $dir 'cosmos-capacity.json') '{}'; Set-Content (Join-Path $dir 'frontdoor-state.json') '{}'
+    $script:azCalls.Clear()
+    Sync-StgPipelineState -Direction push -StateUrl 'https://ccofstate.blob.core.windows.net/staged-state/prod/dr' -StateDirectory $dir -RunAz $fakeAz
+    Assert-Contract (@($script:azCalls | Where-Object { $_ -match 'storage blob upload' -and $_ -match '--name prod/dr/(cosmos-capacity|frontdoor-state)\.json' }).Count -eq 2) "Push must upload the DR standby state files. calls: $($script:azCalls -join ' | ')"
 } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 
 Write-Host "Staged pipeline: $passed checks passed (resume, rerun on change, preview, blob checkpoint). No Azure calls."
