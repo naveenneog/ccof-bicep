@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiFailure, api } from "../lib/api.ts";
-import { onboardingBody, onboardingProblems, suggestBackendId } from "../lib/onboarding.ts";
+import { allowedAccounts, onboardingBody, onboardingProblems, suggestBackendId } from "../lib/onboarding.ts";
 import type { OnboardingDraft, OnboardingScope } from "../lib/onboarding.ts";
 import { Button, DataTable, ErrorNote, Field, Section, StatePill } from "./ui.tsx";
 
@@ -46,11 +46,15 @@ export function BackendOnboarding({ scope, onDone, onCancel }: { scope: Onboardi
   };
 
   const regions = scope.targets.map((t) => t.split("/").pop()).join(" and ");
+  const allowed = allowedAccounts(scope);
   return (
     <Section title="Onboard a Foundry account" description={<>For an account that already has its model deployments, an approved private endpoint and Cognitive Services User for the gateway identities. The console adds the backend to {regions || "the gateway"}, the gateway descriptor and the backend registry. No project uses it until an editor selects it.</>}>
       <fieldset className="form-grid" disabled={busy !== null}>
         <Field label="Foundry account resource ID" error={d.foundryResourceId ? problems.foundryResourceId : null}
-          hint={<>Azure portal: the account's Overview → JSON View → Resource ID. Allowed: {[...scope.resourceIds, ...scope.discoveryScopes].join(", ") || "none configured"}.</>}>
+          hint={<>Azure portal: the account's Overview → JSON View → Resource ID.{" "}
+            {allowed.accounts.length || allowed.scopes.length ? <>Allowed:{" "}
+              {allowed.accounts.map((a) => <button key={a.id} type="button" className="chip" title={a.id} onClick={() => setAccount(a.id)}>{a.name}</button>)}
+              {allowed.scopes.length ? <> any account in {allowed.scopes.join(", ")}</> : null}</> : "No accounts are allowed (ADMIN_RESOURCE_IDS or ADMIN_DISCOVERY_SCOPES)."}</>}>
           {(id, h) => <input id={id} aria-describedby={h} className="input mono" value={d.foundryResourceId} placeholder="/subscriptions/…/providers/Microsoft.CognitiveServices/accounts/…" onChange={(e) => setAccount(e.target.value)} />}</Field>
         <Field label="Backend ID" error={d.backendId ? problems.backendId : null} hint="Filled from the account name. Projects and APIM refer to the backend by this ID; it can't be changed later.">
           {(id, h) => <input id={id} aria-describedby={h} className="input mono" value={d.backendId} onChange={(e) => { setIdTouched(true); set({ backendId: e.target.value.trim() }); }} />}</Field>

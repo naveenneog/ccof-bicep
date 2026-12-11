@@ -15,6 +15,17 @@ export function suggestBackendId(accountId: string): string {
   return m ? lower(m[1]).replace(/^ccof-/, "").slice(0, 80) : "";
 }
 
+// ADMIN_RESOURCE_IDS also holds APIM and Function App IDs for inventory; only Foundry accounts are
+// onboarding targets. Scopes are shown by resource group or subscription, not as full IDs.
+export function allowedAccounts(scope: OnboardingScope): { accounts: { id: string; name: string }[]; scopes: string[] } {
+  const accounts = scope.resourceIds.flatMap((id) => { const m = ACCOUNT_ID.exec(id.trim()); return m ? [{ id: id.trim(), name: m[1] }] : []; });
+  const scopes = scope.discoveryScopes.map((s) => {
+    const parts = s.replace(/\/+$/, "").split("/");
+    return parts.length >= 5 ? `resource group ${parts[4]}` : `subscription ${parts[2] ?? s}`;
+  });
+  return { accounts, scopes };
+}
+
 export function inScope(accountId: string, scope: OnboardingScope): boolean {
   const id = lower(accountId);
   return scope.resourceIds.some((r) => lower(r) === id)

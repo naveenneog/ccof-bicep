@@ -2,6 +2,10 @@
 
 ## Unreleased - Stage 3 routing grant readback
 
+- fix(admin-ui): the Onboard Foundry account form lists the allowed accounts by name as buttons that fill
+  the resource ID, and discovery scopes by resource group or subscription. It no longer prints every
+  `ADMIN_RESOURCE_IDS` entry (APIM and Function App IDs included) as one unwrapped line over the next field.
+
 - fix(staged): `admin-routing-grant.bicep` now outputs the subscription-scoped role definition ID
   (`/subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<guid>`), which is the form ARM
   returns for role assignments. The resource-group form from `role.id` made the Stage 3 `-Apply` readback
