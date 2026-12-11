@@ -60,10 +60,12 @@ $cases = [ordered]@{
     'apply.crossRegionRead'                 = { param($f) $f.apply.crossRegion.status = 404 }
     'apply.syncReceipt'                     = { param($f) $f.apply.logs[1].function = 'syncEntitlement' }
     'apply.reconcilerReceipt'               = { param($f) $f.apply.logs[2].validUntil = '2026-12-11T10:11:11.000Z' }
+    'apply.reconcilerReceipt:outcome'       = { param($f) $f.apply.logs[2].outcome = 'failed' }
     'apply.standbyFence'                    = { param($f) $f.apply.logs += @{ app = 'p-b-sync'; function = 'applyControl'; schema = 'ccof.sync.run.v1'; runId = 'x'; outcome = 'succeeded'; finishedAt = '2026-12-11T10:00:31Z' } }
 }
-foreach ($id in $cases.Keys) {
-    $f = New-Facts; & $cases[$id] $f
+foreach ($case in $cases.Keys) {
+    $id = ($case -split ':outcome')[0]
+    $f = New-Facts; & $cases[$case] $f
     $failed = @(Failed $f)
     Assert ($failed.Count -eq 1 -and $failed[0] -ceq $id) "Breaking $id must fail only $id; failed: $($failed -join ', ')"
 }

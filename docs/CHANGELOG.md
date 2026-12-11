@@ -2,6 +2,12 @@
 
 ## Unreleased - Stage 3 routing grant readback
 
+- test(self-service): `scripts/manual/Invoke-SelfServiceAcceptance.ps1` collects the two-region
+  acceptance facts (workers, admin flags, routing grants, capabilities, and with `-Phase Apply` one
+  Apply job, its replay, the standby read and the worker run lines); `SelfServiceAcceptance.psm1`
+  returns the verdicts. `tests/Test-SelfServiceAcceptance.ps1` breaks each check once and expects only
+  that check to fail. Runbook: ADMIN-SELF-SERVICE.md, "Two-region acceptance (SS-03)".
+
 - fix(admin-ui): the Onboard Foundry account form lists the allowed accounts by name as buttons that fill
   the resource ID, and discovery scopes by resource group or subscription. It no longer prints every
   `ADMIN_RESOURCE_IDS` entry (APIM and Function App IDs included) as one unwrapped line over the next field.

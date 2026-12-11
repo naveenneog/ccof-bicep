@@ -396,6 +396,36 @@ Authenticated acceptance must separately verify `applyControl`
 registration when enabled, fresh heartbeats, and actual correlated execution receipts. Updating
 code does not configure flags, grant Cosmos/Graph access, or enable B's business timers.
 
+### Two-region acceptance (SS-03)
+
+`scripts/manual/Invoke-SelfServiceAcceptance.ps1` collects the facts and
+`scripts/manual/SelfServiceAcceptance.psm1` gives one verdict per check (offline test:
+`tests/Test-SelfServiceAcceptance.ps1`). It runs from any shell that reaches both admin hosts
+(`-AdminBaseUrlA/-AdminBaseUrlB` override the default `https://<app>.azurewebsites.net`).
+
+```powershell
+$a = @{ SubscriptionId = '<sub>'; ResourceGroup = '<rg>'; Prefix = '<prefix>' }
+./scripts/manual/Invoke-SelfServiceAcceptance.ps1 @a -Phase Check
+./scripts/manual/Invoke-SelfServiceAcceptance.ps1 @a -Phase Apply -ProjectId '<project id>'
+```
+
+| Check | Pass condition |
+| --- | --- |
+| `worker.applyControl` | each of the four workers lists `applyControl`, enabled |
+| `worker.businessTimer` | `syncEntitlement`/`reconcileBudgets` enabled on A, disabled on B |
+| `admin.flags`, `admin.scopes` | the five feature flags are `true`; `ADMIN_RESOURCE_IDS` set; one gateway ID per APIM |
+| `admin.capabilities` | `/api/console-v3/config` 200; apply, publish-routing and history `available` on both admins |
+| `routing.grant` | each admin holds the routing publisher role on each APIM |
+| `apply.enqueued`, `apply.succeeded` | POST 202 with a job; job `succeeded`/`completed` with `result.region` A |
+| `apply.idempotentReplay`, `apply.crossRegionRead` | same key returns the same job; admin B reads the job as `succeeded` |
+| `apply.syncReceipt`, `apply.reconcilerReceipt` | A's `applyControl` run lines match `syncFinishedAt` and `budgetValidUntil` |
+| `apply.standbyFence` | no sync or reconciler run lines from B's workers in the job window |
+
+`-Phase Apply` runs one sync and one reconcile for the project. The script writes evidence JSON and
+`summary.json` to `-EvidenceDirectory`, never tokens or secret settings, and exits 1 on any failed check.
+The admin API calls use an Azure CLI token for `api://<ADMIN_AUDIENCE>/Projects.Manage`, so the Azure CLI
+client must be preauthorized and listed in `ADMIN_ALLOWED_CLIENT_IDS`.
+
 ## 4. Future updates, rollback and evidence
 
 For every later release use the **last successfully deployed** commit/hash as the previous pair;
