@@ -1,5 +1,182 @@
 # Change log
 
+## Unreleased - Stage 3 routing grant readback
+
+- test(self-service): `scripts/manual/Invoke-SelfServiceAcceptance.ps1` collects the two-region
+  acceptance facts (workers, admin flags, routing grants, capabilities, and with `-Phase Apply` one
+  Apply job, its replay, the standby read and the worker run lines); `SelfServiceAcceptance.psm1`
+  returns the verdicts. `tests/Test-SelfServiceAcceptance.ps1` breaks each check once and expects only
+  that check to fail. Runbook: ADMIN-SELF-SERVICE.md, "Two-region acceptance (SS-03)".
+
+- fix(admin-ui): the Onboard Foundry account form lists the allowed accounts by name as buttons that fill
+  the resource ID, and discovery scopes by resource group or subscription. It no longer prints every
+  `ADMIN_RESOURCE_IDS` entry (APIM and Function App IDs included) as one unwrapped line over the next field.
+
+- fix(staged): `admin-routing-grant.bicep` now outputs the subscription-scoped role definition ID
+  (`/subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<guid>`), which is the form ARM
+  returns for role assignments. The resource-group form from `role.id` made the Stage 3 `-Apply` readback
+  fail with `expected one optional admin routing grant ... found 0` although the grant existed
+  (Infosys STG, 2026-12-11). The assignment itself is unchanged.
+
+## Unreleased - Positive Apply verified live (single region); Stage 5 syncs worker triggers
+
+- fix(staged): Stage 5 `-Apply` now posts `syncfunctiontriggers` for the reconciler and the sync app before
+  its settings read-back, and records `verify.triggerSync`. The `applyControl` timer is registered only when
+  `CCOF_APPLY_WORKER_ENABLED=true`, and Flex Consumption had not scheduled it on the Contoso reconciler, so
+  Apply stayed `worker_fence_unverified`.
+- Live (Contoso lab cnov25, 2026-11-21): Apply job `8ffa6bd4...` succeeded with real `runSync` (run
+  `3c59c393-c1b8-4249-882c-46ac48427b7b`) and `runReconciler` (run `44198891-7b59-4590-a61b-91fbdcdd1756`)
+  receipts from the `applyControl` functions. Code was deployed through a private runner VM with
+  Update-AdminFromVm. The two-region positive Apply is not yet run (SS-03).
+
+## Unreleased - Apply now works on a single-region deployment
+
+- fix(apply): the worker heartbeat, the active-pair proof and the admin capability refused fewer than two
+  worker pairs, although Stage 5 accepts one. A single-region deployment with `admin.applyNow:true` therefore
+  never wrote a heartbeat and reported `worker_targets_invalid` permanently. One approved pair is now accepted;
+  the ADR 0041 rule is unchanged (exactly one enabled pair, every other pair fenced). See
+  [ADR 0042](adr/0042-apply-single-region-worker-pair.md).
+
+## Unreleased - Worker upgrade and Apply negative verified live
+
+- The worker ZIPs rebuilt on the updater VM at `3b45d66` (SS-13 fix) upgraded all four lab workers through
+  the private runner. Each host started, and the readback reported the expected package SHA-256 (Sync
+  `e4fb18c2...`, Reconciler `5fcd37a3...`). The six-app preservation audit passed afterwards. SS-13 resolved.
+- Apply negative: with `ADMIN_APPLY_ENABLED=true` and `ADMIN_WORKER_RESOURCE_IDS` on admin A and no enrolled
+  workers, Apply reported `unavailable` / `worker_fence_unverified`; an Apply POST returned 409
+  `feature_unavailable` and created no job; routing and history stayed available. The settings were then removed
+  and read back equal to the pre-test collection.
+
+## Unreleased - Packaging: worker ZIPs no longer depend on the build machine's umask
+
+- fix(packaging): `New-CoreZip` writes every ZIP entry with mode 0644 and includes dot files
+  (`node_modules/.bin`, `node_modules/.package-lock.json`). A worker ZIP built on Linux under
+  `umask 077` had 0600 entries and no dot files, and the Flex host recycled after deployment
+  (SS-13). Packages built on Windows and Linux now have the same file list and modes.
+
+## Unreleased - Private runner: worker upgrades no longer roll back on the CLI start-up health message
+
+- fix(runner): on Flex with managed-identity AzureWebJobsStorage, `config-zip` can report
+  `Deployment was successful but the app appears to be unhealthy` or `Failed to fetch host key to
+  check for function app status` after a successful deployment and exit non-zero (azure-cli
+  `check_flex_app_after_deployment`; azure-functions-host #11782, #11636). For Sync and Reconciler
+  packages, `admin-update.sh` now records the message and decides by the polled readback (functions,
+  host, guard), which still rolls back on a real failure. Admin packages are unchanged. Resolves SS-08.
+## Unreleased - Routing permission isolation verified live
+
+- Removing the CCOF APIM Backend Writer assignment from admin A's identity on the standby APIM moved
+  `publish-routing` to `permission_required` after about 2.5 minutes. The capability named
+  `backends/read` and `backends/write` on that APIM. A publish POST returned 403
+  `feature_unavailable`. Project, registry and history reads still returned 200, and Apply kept its
+  existing state. Restoring the same assignment made routing available again after about
+  1.5 minutes.
+- Lab acceptance script defect: the post-run clean-up deleted the active pool and its members,
+  which `failover.active` still referenced (state `disabled_with_pool`). The six backends were
+  recreated from the run evidence. The clean-up now keeps the pool named by `failover.active` and
+  its members. This affected only the session acceptance script, not product code.
+- SS-12 review: Coder, QA and Security PASS (`aa0036d..0330179`).
+
+## Unreleased - Routing publication verifies ARM read-back of unset properties
+
+- The first live `publish-routing` job failed `verification/routing_readback_mismatch` after creating
+  the member and pool backends in the first APIM. ARM GET returns unset backend properties as
+  `null`: `title` on every backend, `protocol` and `url` on a pool. The read-back comparison only
+  ignored `null` on `credentials`, `resourceId` and `circuitBreaker`. It now ignores a `null`
+  property on any key; a `null` where a value is expected (for example `protocol`) still fails.
+  New test in `admin/tests/self-service-routing.test.ts` failed before the change (SS-12).
+- The lab WAF override from SS-11 took about 16 minutes to take effect after the PUT returned
+  Succeeded.
+
+## Unreleased - Front Door WAF lets the console register a backend
+
+- Live routing acceptance found that registering a fallback backend returns Front Door's HTML 403.
+  WAF logs show DRS 2.1 rule 931130 (remote file inclusion, off-domain link) matching JSON field
+  `url` with score 5, which reaches the blocking threshold in Prevention mode, for scripts and
+  browsers alike. `infra/dr/frontdoor.bicep` now overrides only rule 931130 to skip only the JSON
+  body field `url`; every other rule still inspects it. Because the policy covers the whole
+  endpoint, a gateway request body key named `url` is also exempt from 931130 only.
+  `tests/Test-DrStandby.ps1` fails without the override and passes with it (122/122).
+- SS-09 is confirmed fixed live: both lab admins run `0cc43c3` and report `publish-routing` and
+  `history` available.
+
+## Unreleased - Cosmos operation storage and live lab acceptance
+
+- Corrected the job-store assumption that missing Cosmos point reads throw. The installed SDK
+  returns a 404 response with no resource; both the initial probe and first project/registry lease
+  now reach their existing create-on-miss branches. A faithful SDK fixture reproduces both failures;
+  23 focused checks, 260 admin tests, admin typecheck and a valid guard mutation pass.
+  Conflicting probe records, denied permissions and conditional lease writes retain their behavior.
+  Five scoped council verdicts pass, including independent Security with no vulnerabilities.
+  Full diagnostic tests pass in 932.6s, but packet gates 7 and 8 exceed the unchanged 900s
+  test limit; typecheck/build pass. The correction remains uncommitted and undeployed.
+  Runtime investigation is SS-10; no test, command or timeout is weakened.
+- `npm test` runs the PowerShell suites in parallel, each with its own TEMP, printing output per
+  suite in name order and failing when any suite fails (SS-10). The full packet gate passes in 273s
+  instead of timing out at 900s; `tests/Test-RunTestsRunner.ps1` covers parallelism, isolation,
+  order and failure exit codes, and catches both mutations tried.
+- Both lab admins were privately upgraded at `e39482c`, with guard equality and retained ZIPs.
+  Routing/history opt-in preserves all other settings. Live history capture, preview and restore,
+  authentication/ETag/input negatives and existing-project/inference baselines pass.
+  Routing acceptance remains failed pending a real retry after the storage correction.
+- First standby sync upgrade fails platform health and automatically rolls back to its exact
+  approved previous package; other workers remain untouched. Host telemetry identifies
+  `AzureWebJobsStorage` client creation as the unhealthy component, with code indexed successfully.
+  Matching storage identities/Blob Data Owner and current VM-origin private DNS/HTTPS checks do
+  not recover the original host client-construction exception or establish a fix.
+  The updater VM is restored to deallocated and read back. No Entra, authentication, public-access or writer-fence change;
+  no new optional APIM/Cosmos grant. Customer rollout and CI/CD remain deferred.
+
+## Unreleased - Private updater authentication guard read
+
+- Corrected `authsettingsV2/list` from POST to the documented GET. A live read-only probe
+  under the updater identity confirms the method mismatch; the safe upgrade stopped before
+  build/deployment and no permissions were added. The offline stub now rejects POST and a
+  method-specific assertion covers the read; 85 updater checks pass after the reproduced RED.
+  Settings/auth/access hashing and fail-closed behavior are retained. The next full gate and
+  private upgrade retry passed at `e39482c`: full gate exits 0, A admin guardReadback true,
+  both existing project reads retain HTTP 200/original ETags, optional capabilities disabled.
+  B admin also passes; worker deployment and complete opted-in acceptance remain pending as described
+  above. Upgrade examples use absolute evidence paths.
+
+## Unreleased - admin updater content-addressed rollback
+
+- `Update-AdminFromVm.ps1 -PreviousSource Recovered`: safe upgrade and rollback can use the platform-active
+  archive identified only by SHA-256 when its source commit is unknown; commit labels are refused (SS-06).
+
+## Implemented, not released - Admin self-service operations (ADR 0041)
+
+- Added independently optional console routing publication, guarded Apply now and immutable
+  configuration history/preview/restore. Capability-local denials identify the required action
+  and scope; missing optional access does not bypass mandatory authentication or audit.
+- Routing verifies every approved gateway before ETag-guarded activation. Apply uses durable
+  Cosmos requests and correlated worker receipts without enabling standby timers; transient
+  receipt reads retry without redispatching completed sync. Restore validates current state
+  without rewinding identity, retirement, spend, counters or audit.
+- Added default-off staged/DR settings and scoped optional grants. Extended the existing private
+  updater to explicit admin/sync/reconciler targets, approved immutable sources and verified
+  retained-artifact rollback, without writing existing app settings or public-access controls.
+  No new Entra app roles or Graph writes are required; existing sync Graph reads remain separate.
+- Five-role council passes or passes with notes; admin 259, root Apply 20 and 12 synthetic-API
+  browser scenarios pass. Diagram drift is fixed and recovered active ZIPs supply exact-byte
+  rollback without claiming source provenance. Full diagnostic output identifies the fourth
+  gate's deterministic failure: an offline Apply test imports the SDK-wired adapter. Extracted
+  its controller into an SDK-free module without weakening the live-Azure detector; 37 focused
+  checks, mutation control, typecheck/build and scoped reviews pass. The diagnostic updater
+  suite passes 84 checks. The full packet gate at `474ec8a` exits 0 (23 pass, 1 skip, 2 warn);
+  `npm test` passes in 884.3 seconds, typecheck/build pass. Positive Graph
+  Apply acceptance also lacks the lab's existing Graph read grants. Lab admin deployment and focused
+  history acceptance are recorded above; no customer rollout. CI/CD work is deferred.
+  See STATUS and UNKNOWNS SS-03 to SS-09.
+
+## 2026-11-19 - Make diagram export hashes platform-stable
+
+- Windows text-mode writes produced CRLF in generated exports while checked-in assets used LF,
+  causing raw SHA-256 manifest drift with no change to the diagram content. Both generators now
+  write LF; `.gitattributes` preserves LF checkouts, and the asset test guards against CRLF.
+- Both documented `--png` generators, `python tests/test_architecture_assets.py` and
+  `git diff --check` pass. The full packet gate at `474ec8a` exits 0 after the separate offline
+  Apply SDK-boundary correction described above. Diagram fix merged as `2941fc4`.
+
 ## 2026-11-08 - Admin console onboards a Foundry account (ADR 0040)
 
 - Backends > **Onboard Foundry account** (off by default, `admin.backendOnboarding`) checks an existing
