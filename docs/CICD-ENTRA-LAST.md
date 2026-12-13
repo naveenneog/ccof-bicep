@@ -83,6 +83,8 @@ Both templates follow the same job order:
 
 Stage 8 is then run by a pilot user. Each template allows one run at a time per environment.
 
+**DR region B:** run the pipeline once without apply before the first apply. The DR job previews Data (the Cosmos region and throughput plan, saved as `cosmos-throughput-preview.json` under `<state URL>/dr`) and stops at the first phase not yet applied. The apply run refuses Data with `cosmos_preview_required` if no preview was saved, and with `cosmos_preview_stale` if the account changed since. The GitHub DR job sets `AZURE_CONFIG_DIR` itself; the DR scripts refuse to run without it outside Cloud Shell.
+
 **Private endpoints** (Functions with public access disabled, private Cosmos, Stage 6-7 and DR Network/Code) need a self-hosted runner or agent inside the VNet, or a peered one. Hosted runners work only for public endpoints. The state storage account needs a blob private endpoint the runner can reach if policy disables its public access.
 
 ## TLS 1.3 (PROD)

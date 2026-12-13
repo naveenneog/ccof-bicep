@@ -35,6 +35,12 @@
 - fix(cicd): the GitHub `dr-standby` job never set `AZURE_CONFIG_DIR`, which the DR scripts require outside
   Cloud Shell, so every DR phase exited 2. It now sets it to `$RUNNER_TEMP/azure-dr` before `azure/login`
   (Azure DevOps `AzureCLI@2` already sets it). Upgrade impact: GitHub DR job only.
+- fix(staged): `-SyncOnly pull` stopped at a missing `state.json`. Region B has none before its Shells phase,
+  so the saved Data preview (`cosmos-throughput-preview.json`) and the Data record never came back, and a
+  template apply run always failed Data with `cosmos_preview_required`. `-SyncOnly` now pulls every file that
+  exists (`Sync-StgPipelineState -AllFiles`). The stage path keeps the early stop (tested). Upgrade impact:
+  `-SyncOnly pull` with no `state.json` makes a few more read-only `blob exists` calls; with a `state.json`
+  it is identical.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

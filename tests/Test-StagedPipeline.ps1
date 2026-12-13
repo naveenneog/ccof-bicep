@@ -77,6 +77,16 @@ try {
     $script:azCalls.Clear()
     Sync-StgPipelineState -Direction push -StateUrl 'https://ccofstate.blob.core.windows.net/staged-state/prod/dr' -StateDirectory $dir -RunAz $fakeAz
     Assert-Contract (@($script:azCalls | Where-Object { $_ -match 'storage blob upload' -and $_ -match '--name prod/dr/(cosmos-capacity|frontdoor-state|standby\.state)\.json' }).Count -eq 3) "Push must upload the DR standby state files, including the phase records (standby.state.json) a rerun resumes from. calls: $($script:azCalls -join ' | ')"
+    # Region B has no state.json until Shells: its Data preview (cosmos-throughput-preview.json) and Data record must still come back.
+    $fakeAzDrOnly = { param([string[]]$Arguments) $script:azCalls.Add($Arguments -join ' '); if ($Arguments -contains 'exists') { return $(if (($Arguments -join ' ') -match 'state\.json\b' -and ($Arguments -join ' ') -notmatch 'standby\.state') { '{"exists": false}' } else { '{"exists": true}' }) } }
+    $script:azCalls.Clear()
+    Sync-StgPipelineState -Direction pull -StateUrl 'https://ccofstate.blob.core.windows.net/staged-state/prod/dr' -StateDirectory $dir -RunAz $fakeAzDrOnly -AllFiles
+    Assert-Contract (@($script:azCalls | Where-Object { $_ -match 'storage blob download' -and $_ -match '--name prod/dr/(cosmos-throughput-preview|standby\.state)\.json' }).Count -eq 2 -and -not @($script:azCalls | Where-Object { $_ -match 'download' -and $_ -match '--name prod/dr/state\.json' }).Count) "-AllFiles pull must fetch the DR files even before region B has a state.json. calls: $($script:azCalls -join ' | ')"
+    # Default (the stage path): unchanged, a missing state.json still stops the pull after one call.
+    $script:azCalls.Clear()
+    Sync-StgPipelineState -Direction pull -StateUrl 'https://ccofstate.blob.core.windows.net/staged-state/prod/dr' -StateDirectory $dir -RunAz $fakeAzDrOnly
+    Assert-Contract ($script:azCalls.Count -eq 1) "Without -AllFiles a missing state.json must still end the pull. calls: $($script:azCalls -join ' | ')"
+    Assert-Contract ((Get-Content -Raw (Join-Path $root 'infra/staged/Invoke-StagedPipeline.ps1')) -match 'Sync-StgPipelineState -Direction \$pipelineArgs\.SyncOnly [^\n]*-AllFiles') '-SyncOnly must pull every state file (DR region B has no state.json before Shells).'
 } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 
 # Through `pwsh -File <script>`, an argument `-Stages 0,1` arrives as the string '0,1', which binds to [int[]] as 1 (',' is read as a
