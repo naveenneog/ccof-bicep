@@ -24,6 +24,9 @@ foreach ($stages in '-Stages 0 ', '-Stages 1,2 ', '-Stages 3 ', '-Stages 4,5 ', 
     Assert-Contract ($gh.Contains($stages) -and $ado.Contains($stages)) "Both templates must run Invoke-StagedPipeline $stages."
 }
 Assert-Contract (([regex]::Matches($gh, "Invoke-StagedPipeline\.ps1 -ConfigPath [^\n]*-StateUrl '\$\{\{ vars\.CCOF_STATE_URL \}\}'")).Count -eq 5) 'Every deploy.yml stage job must resume from the blob state URL.'
+# The DR scripts refuse to run without AZURE_CONFIG_DIR (outside Cloud Shell). AzureCLI@2 sets it; azure/login does not.
+$drJob = $gh.Substring($gh.IndexOf('  dr-standby:'))
+Assert-Contract ($drJob -match 'AZURE_CONFIG_DIR=\$RUNNER_TEMP/[^\n]*>> \$GITHUB_ENV' -and $drJob.IndexOf('AZURE_CONFIG_DIR') -lt $drJob.IndexOf('azure/login')) 'deploy.yml dr-standby must set AZURE_CONFIG_DIR before azure/login.'
 
 # Azure DevOps: workload identity service connection, ManualValidation in agentless jobs.
 Assert-Contract (([regex]::Matches($ado, 'task: ManualValidation@1')).Count -eq 3 -and ([regex]::Matches($ado, 'pool: server')).Count -eq 3) 'azure-pipelines.yml must have three ManualValidation gates in agentless jobs.'
@@ -41,6 +44,19 @@ foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
     Assert-Contract ($i.rbac -lt $i.s3 -and $i.net -lt $i.s67 -and $i.s67 -lt $i.dr -and $i.dr -lt $i.steps -and $i.steps -lt $i.entra -and $i.entra -lt $i.validate) "$name must order: gate, Stage 3, gate, Stages 6-7, DR, Entra steps, Entra gate, validation."
     Assert-Contract ($text -match 'Invoke-DrPrerequisites\.ps1' -and $text -match 'standby\.stagedStateDirectory' -and $text -match '-SyncOnly push -StateDirectory \$standbyState') "$name DR job must read the primary state where region B expects it and push its own state."
     Assert-Contract ($text -match 'Invoke-EntraFinalize\.ps1 [^\n]*-StandbyStateDirectory \$standby [^\n]*-OutputPath') "$name must write the manual Entra steps for both regions."
+    # Found in the InfySim production rehearsal: -Validate without the DR state skipped region B's sync grant.
+    Assert-Contract ($text -match 'Invoke-EntraFinalize\.ps1 [^\n]*-StandbyStateDirectory \$standby -Validate') "$name must validate the Entra grants for both regions."
+    # A clean runner has no node_modules: Stage 5, Stage 7 and the DR Code phase run npx tsc, which otherwise fetches an unrelated 'tsc' package.
+    $npm = [regex]::Matches($text, 'npm ci --ignore-scripts --no-audit --no-fund')
+    Assert-Contract ($npm.Count -eq 3 -and $npm[0].Index -lt $text.IndexOf('-Stages 4,5 ') -and $npm[1].Index -lt $text.IndexOf('-Stages 6,7 ') -and $npm[2].Index -lt $text.IndexOf('Invoke-DrStandby.ps1')) "$name must run npm ci before Stages 4-5, Stages 6-7 and the DR phases."
+    # Invoke-DrPrerequisites.ps1 has mandatory -Phase and -EvidenceDirectory: without them a CI shell cannot prompt and fails.
+    $prereq = @([regex]::Matches($text, "(?m)^[^#\r\n]*Invoke-DrPrerequisites\.ps1[^\r\n]*") | ForEach-Object Value)
+    Assert-Contract ($prereq.Count -ge 1 -and -not @($prereq | Where-Object { $_ -notmatch "'-Phase'" -or $_ -notmatch "'-EvidenceDirectory'" }).Count -and $text -match "'Discover', 'Bootstrap'") "$name must run the DR prerequisites with -Phase (Discover, Bootstrap, Verify) and -EvidenceDirectory: $($prereq -join ' | ')"
+    Assert-Contract ($text -match 'preview stops at') "$name DR preview must stop at the first phase not yet applied."
+    # Shells and Network refuse -Apply without explicit approvals; CI takes them only from a variable set after sign-off.
+    $varRef = if ($name -ceq 'deploy.yml') { '\$\{\{ vars\.CCOF_DR_APPROVALS \}\}' } else { '\$env:CCOFDRAPPROVALS' }
+    Assert-Contract ($text -match "\`$approvals = [^\n]*$varRef" -and $text -match "'PrivateNetworkChanges', 'PublicApimBootstrap', 'PublicFunctionAccess', 'CosmosThroughputReduction'" -and $text -match '"-Approve\$_"') "$name must map the DR approvals variable to -Approve<name> switches and refuse unknown names."
+    Assert-Contract ($text -notmatch "'-Approve(PrivateNetworkChanges|PublicApimBootstrap|PublicFunctionAccess|CosmosThroughputReduction)'") "$name must not hard-code a DR approval."
     Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
 }
 

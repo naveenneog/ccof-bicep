@@ -168,6 +168,20 @@ try {
         $synced[1] -cne "rest --method post --url $sites/fx-sync/syncfunctiontriggers?api-version=2024-04-01") { throw "Stage 5 Apply must sync the worker function triggers: $($synced -join '; ')" }
     if ($script:azCalls.IndexOf($synced[0]) -gt $script:azCalls.IndexOf('settings fx-admin')) { throw 'Stage 5 must sync the triggers before it reads back the settings.' }
     if (($result.verify.triggerSync -join ',') -cne 'reconciler,sync') { throw 'Stage 5 evidence must record the trigger sync.' }
+    if ($result.verify.Contains('triggerSyncDeferred')) { throw 'A successful trigger sync must not record a deferral.' }
+    # Fresh install (InfySim rehearsal): Stage 5 runs before Stage 7 publishes code, so the empty Flex
+    # host answers syncfunctiontriggers with "InternalServerError from host runtime".
+    function Invoke-QsAz { param([string[]]$Arguments) $script:azCalls.Add($Arguments -join ' '); if ($Arguments -join ' ' -like '*syncfunctiontriggers*') { throw 'az rest --method failed: ERROR: Bad Request({"Code":"BadRequest","Message":"Encountered an error (InternalServerError) from host runtime."})' }; return $null }
+    $errorText = $null
+    try { $null = Invoke-Stage5 -Cfg $cfg -Apply } catch { $errorText = "$_" }
+    if ($errorText -notmatch 'host runtime') { throw "Without -CodePending a failed trigger sync must still stop Stage 5 (unchanged default): $errorText" }
+    $result = Invoke-Stage5 -Cfg $cfg -Apply -CodePending
+    if (($result.verify.triggerSyncDeferred -join ',') -cne 'reconciler,sync' -or @($result.verify.triggerSync).Count) { throw 'Before any code is published, Stage 5 must defer the trigger sync to the code deployment.' }
+    function Invoke-QsAz { param([string[]]$Arguments) $script:azCalls.Add($Arguments -join ' '); if ($Arguments -join ' ' -like '*syncfunctiontriggers*') { throw 'az rest --method failed: ERROR: Forbidden' }; return $null }
+    $errorText = $null
+    try { $null = Invoke-Stage5 -Cfg $cfg -Apply -CodePending } catch { $errorText = "$_" }
+    if ($errorText -notmatch 'Forbidden') { throw 'Only the empty-host error may be deferred; other trigger sync failures still stop Stage 5.' }
+    function Invoke-QsAz { param([string[]]$Arguments) $script:azCalls.Add($Arguments -join ' '); return $null }
     $script:azCalls.Clear(); $null = Invoke-Stage5 -Cfg $cfg
     if (@($script:azCalls | Where-Object { $_ -like '*syncfunctiontriggers*' }).Count) { throw 'A Stage 5 preview must not sync triggers.' }
     $cfg.stage1.includeAdmin = $false

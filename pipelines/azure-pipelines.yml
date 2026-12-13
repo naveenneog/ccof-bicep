@@ -7,6 +7,8 @@
 #   ccofStateUrl             https://<account>.blob.core.windows.net/<container>/<env> (Storage Blob Data Contributor)
 #   approvers                users/groups notified by ManualValidation
 #   entraValidatorConnection optional service connection with Graph Application.Read.All + GroupMember.Read.All
+#   ccofDrApprovals          optional, DR apply only: approvals given for region B, comma-separated, from
+#                            PublicApimBootstrap, PublicFunctionAccess, PrivateNetworkChanges, CosmosThroughputReduction
 # Private endpoints (functionsPublicNetworkAccess Disabled, private Cosmos, Stages 6-7, DR Network/Code) need a
 # self-hosted agent pool inside the VNet: set agentPool to it. Microsoft-hosted agents work only for public endpoints.
 # Every job resumes from the stage state in the blob container, so a rerun skips the stages already verified.
@@ -106,6 +108,10 @@ stages:
         pool: { name: '${{ parameters.agentPool }}' }
         steps:
           - checkout: self
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          # Stage 5 compiles the gateway policy and workbook renderers (npx tsc needs the root devDependencies).
+          - script: npm ci --ignore-scripts --no-audit --no-fund
           - task: AzureCLI@2
             inputs:
               azureSubscription: $(azureServiceConnection)
@@ -134,6 +140,7 @@ stages:
           - checkout: self
           - task: NodeTool@0
             inputs: { versionSpec: '22.x' }
+          - script: npm ci --ignore-scripts --no-audit --no-fund
           - task: AzureCLI@2
             inputs:
               azureSubscription: $(azureServiceConnection)
@@ -151,6 +158,7 @@ stages:
               - checkout: self
               - task: NodeTool@0
                 inputs: { versionSpec: '22.x' }
+              - script: npm ci --ignore-scripts --no-audit --no-fund
               - task: AzureCLI@2
                 inputs:
                   azureSubscription: $(azureServiceConnection)
@@ -167,13 +175,28 @@ stages:
                     ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standbyState -StateUrl '$(ccofStateUrl)/dr'
                     try {
                       # The DR configuration omits "entra" under deferGrants: no Graph read in the prerequisites.
-                      pwsh -NoProfile -File infra/dr/Invoke-DrPrerequisites.ps1 -ConfigPath $drConfig
-                      if ($LASTEXITCODE) { throw 'DR prerequisites failed' }
+                      $apply = '${{ parameters.apply }}' -eq 'True'
+                      # Shells and Network -Apply need security and network sign-off: list the approvals given (comma-separated) in the
+                      # ccofDrApprovals variable, e.g. PublicApimBootstrap,PrivateNetworkChanges. Empty: those phases stop and ask.
+                      $approvals = @("$env:CCOFDRAPPROVALS" -split '[,\s]+' | Where-Object { $_ })
+                      $unknown = @($approvals | Where-Object { $_ -cnotin 'PrivateNetworkChanges', 'PublicApimBootstrap', 'PublicFunctionAccess', 'CosmosThroughputReduction' })
+                      if ($unknown.Count) { throw "DR approvals: unknown $($unknown -join ', ')" }
+                      # Discover, then Bootstrap (identity shells); Verify only after an applied Bootstrap.
+                      $evidence = Join-Path $standbyState 'prerequisites'
+                      foreach ($p in @('Discover', 'Bootstrap') + @(if ($apply) { 'Verify' })) {
+                        $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrPrerequisites.ps1', '-Phase', $p, '-ConfigPath', $drConfig, '-EvidenceDirectory', $evidence)
+                        if ($apply -and $p -ceq 'Bootstrap') { $a += '-Apply' }
+                        pwsh @a
+                        if ($LASTEXITCODE) { throw "DR prerequisites $p failed (exit $LASTEXITCODE)" }
+                      }
                       foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
                         $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $drConfig)
-                        if ('${{ parameters.apply }}' -eq 'True' -and $phase -ne 'Verify') { $a += '-Apply' }
+                        if ($apply -and $phase -ne 'Verify') { $a += '-Apply'; $a += @($approvals | ForEach-Object { "-Approve$_" }) }
                         pwsh @a
                         if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
+                        # A preview stops at the first phase not yet applied: the next phases read its record.
+                        $record = Join-Path $standbyState 'standby.state.json'
+                        if (-not $apply -and -not ((Test-Path $record) -and (Get-Content -Raw $record | ConvertFrom-Json -AsHashtable).phases[$phase])) { Write-Host "preview stops at $phase (not applied yet)"; break }
                       }
                     } finally {
                       ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly push -StateDirectory $standbyState -StateUrl '$(ccofStateUrl)/dr'
@@ -236,7 +259,15 @@ stages:
               scriptLocation: inlineScript
               inlineScript: |
                 ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
-                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -Validate
+                $standby = @()
+                $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                if ($drConfig) {
+                  $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                  $sd = [string]$dr.standby.stateDirectory
+                  $standby = @(if ([IO.Path]::IsPathRooted($sd)) { $sd } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $sd)) })
+                  ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby[0] -StateUrl '$(ccofStateUrl)/dr'
+                }
+                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StandbyStateDirectory $standby -Validate
                 # Stage 8 acceptance needs a pilot user's token: run it interactively, not from this identity.
 
   # Code update only (inserted only when updateOnly): never runs a stage or DR phase (Stage 5 rewrites app settings);

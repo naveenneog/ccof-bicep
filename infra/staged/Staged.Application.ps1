@@ -36,7 +36,8 @@ function Get-StgWorkbookGroups {
 }
 
 function Invoke-Stage5 {
-    param($Cfg, [switch]$Apply)
+    # -CodePending: no code has been published yet (fresh install, Stage 7 or DR Code not run).
+    param($Cfg, [switch]$Apply, [switch]$CodePending)
     $s1 = Get-StgStage $Cfg 1; $null = Get-StgStage $Cfg 3; $entra = Get-StgStage $Cfg 4
     $ctx = New-StgQsContext $Cfg
     $apimSp = @{ appId = (Get-StgManagedIdentityClientId -ResourceId $ctx.Apim.id -PrincipalId $ctx.Apim.principalId) }
@@ -103,11 +104,20 @@ function Invoke-Stage5 {
     if (-not $Apply) { return $null }
     # Flex Consumption schedules only the timers it learned at the last trigger sync; settings-gated
     # registrations such as applyControl (CCOF_APPLY_WORKER_ENABLED) otherwise never fire.
+    # Before any code is published the empty Flex host cannot sync ("InternalServerError from host
+    # runtime"); the later code deployment syncs the triggers with these settings already in place.
+    $triggerDeferred = [Collections.Generic.List[string]]::new()
     $triggerSync = @(foreach ($k in @('reconciler', 'sync') | Where-Object { $s1.names.apps.Contains($_) }) {
-        $null = Invoke-QsAz @('rest', '--method', 'post', '--url', "https://management.azure.com/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Web/sites/$($s1.names.apps[$k].functionApp)/syncfunctiontriggers?api-version=2024-04-01")
+        try { $null = Invoke-QsAz @('rest', '--method', 'post', '--url', "https://management.azure.com/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Web/sites/$($s1.names.apps[$k].functionApp)/syncfunctiontriggers?api-version=2024-04-01") }
+        catch {
+            if (-not ($CodePending -and "$_" -match 'from host runtime')) { throw }
+            Write-Warning "trigger_sync_deferred: $k has no code yet; its code deployment syncs the triggers."
+            $triggerDeferred.Add($k); continue
+        }
         $k
     })
     $v = [ordered]@{ settings = [ordered]@{}; triggerSync = $triggerSync }
+    if ($triggerDeferred.Count) { $v.triggerSyncDeferred = @($triggerDeferred) }
     foreach ($k in @($s1.names.apps.Keys | Sort-Object)) {
         $names = @(Invoke-StgAzJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup, '--name', $s1.names.apps[$k].functionApp) | ForEach-Object { $_.name } | Sort-Object)
         Assert-Stg ($names.Count -ge 5) "$k has $($names.Count) settings"

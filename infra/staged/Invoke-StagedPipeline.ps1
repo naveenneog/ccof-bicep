@@ -14,7 +14,9 @@
     (--auth-mode login): the pipeline identity needs Storage Blob Data Contributor on the container.
 
 .EXAMPLE
-    pwsh -File infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath config/staged.config.json -Stages 0,1,2,3 -Apply `
+    # From a pwsh prompt or a `shell: pwsh` step. Do not pass -Stages 0,1 through `pwsh -File`: the list
+    # arrives as one string and binds as a single stage. Outside pwsh, use pwsh -Command "<this line>".
+    ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath config/staged.config.json -Stages 0,1,2,3 -Apply `
         -StateUrl https://ccofstate.blob.core.windows.net/staged-state/prod-a
 #>
 [CmdletBinding()]
@@ -47,10 +49,10 @@ function Invoke-StgPipelineAz { param([string[]]$Arguments)
 }
 
 function Sync-StgPipelineState {
-    param([ValidateSet('pull', 'push')] [string]$Direction, [string]$StateUrl, [string]$StateDirectory, [scriptblock]$RunAz = ${function:Invoke-StgPipelineAz})
+    param([ValidateSet('pull', 'push')] [string]$Direction, [string]$StateUrl, [string]$StateDirectory, [scriptblock]$RunAz = ${function:Invoke-StgPipelineAz}, [switch]$AllFiles)
     $t = ConvertFrom-StgStateUrl $StateUrl
     # Primary: state.json and entra-finalize.json. DR region B (standby.stateDirectory): its phase files too.
-    foreach ($file in @('state.json', 'entra-finalize.json', 'cosmos-capacity.json', 'cosmos-locations.json', 'cosmos-throughput-preview.json', 'frontdoor-state.json', 'frontdoor-origin-private.json')) {
+    foreach ($file in @('state.json', 'entra-finalize.json', 'cosmos-capacity.json', 'cosmos-locations.json', 'cosmos-throughput-preview.json', 'frontdoor-state.json', 'frontdoor-origin-private.json', 'standby.state.json')) {
         $blob = if ($t.prefix) { "$($t.prefix)/$file" } else { $file }
         $local = Join-Path $StateDirectory $file
         $common = @('--account-name', $t.account, '--container-name', $t.container, '--name', $blob, '--auth-mode', 'login')
@@ -58,7 +60,9 @@ function Sync-StgPipelineState {
             $exists = (& $RunAz (@('storage', 'blob', 'exists') + $common + @('-o', 'json')) | Out-String | ConvertFrom-Json).exists
             if ($exists) { $null = & $RunAz (@('storage', 'blob', 'download') + $common + @('--file', $local, '--overwrite', '--only-show-errors')) }
             if ($file -ceq 'state.json') { Write-Host ("state pull {0}: {1}" -f $blob, $(if ($exists) { 'downloaded' } else { 'none (first run)' })) }
-            if ($file -ceq 'state.json' -and -not $exists) { return }
+            # A stage run with no state.json starts fresh. -AllFiles (-SyncOnly) keeps going: DR region B has its
+            # Data preview and phase records before Shells writes its state.json.
+            if ($file -ceq 'state.json' -and -not $exists -and -not $AllFiles) { return }
         } elseif (Test-Path -LiteralPath $local) {
             $null = & $RunAz (@('storage', 'blob', 'upload') + $common + @('--file', $local, '--overwrite', '--only-show-errors'))
             Write-Host "state push $blob"
@@ -95,7 +99,7 @@ if ($pipelineArgs.DotSourceOnly) { return }
 if ($pipelineArgs.SyncOnly) {
     if (-not $pipelineArgs.StateUrl -or -not $pipelineArgs.StateDirectory) { throw 'Usage: -SyncOnly pull|push -StateDirectory <dir> -StateUrl <blob container URL>' }
     New-Item -ItemType Directory -Force -Path $pipelineArgs.StateDirectory | Out-Null
-    Sync-StgPipelineState -Direction $pipelineArgs.SyncOnly -StateUrl $pipelineArgs.StateUrl -StateDirectory ([IO.Path]::GetFullPath($pipelineArgs.StateDirectory))
+    Sync-StgPipelineState -Direction $pipelineArgs.SyncOnly -StateUrl $pipelineArgs.StateUrl -StateDirectory ([IO.Path]::GetFullPath($pipelineArgs.StateDirectory)) -AllFiles
     return
 }
 if (-not $pipelineArgs.ConfigPath) { throw 'Usage: -ConfigPath <staged.config.json> [-Stages 0,1,...] [-StateUrl <blob container URL>] [-Apply]' }

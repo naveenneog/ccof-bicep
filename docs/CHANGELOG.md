@@ -1,5 +1,59 @@
 # Change log
 
+## Unreleased - InfySim production rehearsal fixes (2026-12-13)
+
+- fix(manual): `Invoke-SelfServiceAcceptance.ps1` read the admin host from the top level of
+  `az functionapp show`, which is empty for Flex Consumption apps, so it called `https:///api/v3/...` and
+  reported `console-v3/config=0`. It now reads `properties.defaultHostName` and falls back to the top level
+  (tested both shapes). The Azure CLI client (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) must be in
+  `admin.extraAllowedClientIds` (Stage 5) for the admin API checks; otherwise every call answers 403
+  `oauth_client_denied`. Upgrade impact: none (read-only manual check script).
+- docs(staged): the `Invoke-StagedPipeline.ps1` example no longer runs `pwsh -File … -Stages 0,1,2,3`.
+  Through `-File` the list arrives as one string. `0,1` binds as stage 1 alone, and `1,2` as 12, which is
+  refused. A test now refuses any documented `pwsh -File` with a comma list. Upgrade impact: none (documentation).
+- fix(staged): with `sharedResourceGroup: true`, Stage 0 no longer warns that "Stage 1 refuses a non-empty
+  RG". It says Stage 1 runs a guarded what-if instead. Without `sharedResourceGroup` the warning text is
+  unchanged (tested). Upgrade impact: none (message text only, no Azure call changed).
+- fix(staged): `Invoke-EntraFinalize.ps1 -Validate` now checks the admin SPA redirects
+  (`/api/console` and `/api/console-v3`) for region A and every DR host. Before, a missing region B
+  redirect passed validation. Upgrade impact: read-only Graph only; `-Validate` can now report
+  MISSING redirects (exit 1) that were previously unchecked.
+- fix(cicd): the GitHub and Azure DevOps templates run `npm ci --ignore-scripts` (and set up Node) before
+  Stages 4-5, Stages 6-7 and the DR phases. On a clean runner `npx tsc` downloaded the unrelated `tsc`
+  package and Stage 5 failed with `build_failed`. Post-grant validation now pulls the DR state and passes
+  `-StandbyStateDirectory`, so region B's sync grant and redirects are validated. Upgrade impact: none on
+  deployed resources (pipeline steps only); validation with a DR configuration checks region B too.
+- docs(cicd): the APIM backend `Tls13` key is accepted on StandardV2 and reads back `True`; `scmMinTlsVersion`
+  stays 1.2 with `minTlsVersion: '1.3'`.
+- fix(staged,dr): on a fresh install Stage 5 (and DR Config) ran `syncfunctiontriggers` before any code was
+  published; the empty Flex host answers "InternalServerError from host runtime" and the stage failed. When
+  no code has been deployed yet (no Stage 7 record, no DR Code phase) that one error is now recorded as
+  `verify.triggerSyncDeferred` with a warning; the code deployment syncs the triggers. Any other error, and
+  every run after code exists, behaves as before (tested). Upgrade impact: none for deployed environments
+  (Stage 7 already recorded, so the default path is unchanged).
+- fix(cicd): the DR job called `Invoke-DrPrerequisites.ps1` without its mandatory `-Phase` and
+  `-EvidenceDirectory`, so the DR job could not start in CI. It now runs Discover, Bootstrap (`-Apply` with
+  apply) and, after an applied Bootstrap, Verify. A DR preview stops at the first phase not yet applied
+  instead of failing with `phase_order`. Upgrade impact: pipeline steps only.
+- fix(staged): `-SyncOnly push|pull` now moves `standby.state.json` (the DR phase records). Before, a DR rerun
+  from another runner lost them and had to start again from Data. Upgrade impact: one more blob in the `/dr`
+  prefix; pulling a prefix without it changes nothing.
+- fix(cicd): the GitHub `dr-standby` job never set `AZURE_CONFIG_DIR`, which the DR scripts require outside
+  Cloud Shell, so every DR phase exited 2. It now sets it to `$RUNNER_TEMP/azure-dr` before `azure/login`
+  (Azure DevOps `AzureCLI@2` already sets it). Upgrade impact: GitHub DR job only.
+- fix(staged): `-SyncOnly pull` stopped at a missing `state.json`. Region B has none before its Shells phase,
+  so the saved Data preview (`cosmos-throughput-preview.json`) and the Data record never came back, and a
+  template apply run always failed Data with `cosmos_preview_required`. `-SyncOnly` now pulls every file that
+  exists (`Sync-StgPipelineState -AllFiles`). The stage path keeps the early stop (tested). Upgrade impact:
+  `-SyncOnly pull` with no `state.json` makes a few more read-only `blob exists` calls; with a `state.json`
+  it is identical.
+- fix(cicd): the DR job never passed `-ApprovePublicApimBootstrap`, `-ApprovePublicFunctionAccess` or
+  `-ApprovePrivateNetworkChanges`, so Shells and Network always stopped in CI. Approvals now come from an
+  optional variable (GitHub `CCOF_DR_APPROVALS`, Azure DevOps `ccofDrApprovals`), set after security and
+  network sign-off; unknown names are refused. Upgrade impact: none. When the variable is unset, these phases stop
+  and ask for approval as before.
+
+
 ## Unreleased - One-command code update (feat/single-update)
 
 - feat(update): `infra/update/Build-CcofRelease.ps1` builds every app package (resolver, sync, reconciler with

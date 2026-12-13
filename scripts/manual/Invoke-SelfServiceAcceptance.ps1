@@ -58,7 +58,7 @@ $apims = @(Invoke-AzJson resource list -g $ResourceGroup --resource-type Microso
 $admins = foreach ($r in $names.Keys) {
     $app = "$($names[$r].p)-admin"; $rg = $names[$r].rg
     $site = Invoke-AzJson functionapp show -g $rg -n $app
-    [ordered]@{ name = $app; region = $r; rg = $rg; principalId = $site.identity.principalId; host = $site.defaultHostName; settings = (Get-Settings $rg $app) }
+    [ordered]@{ name = $app; region = $r; rg = $rg; principalId = $site.identity.principalId; host = (Get-SsSiteHost $site); settings = (Get-Settings $rg $app) }
 }
 $base = @{ A = $(if ($AdminBaseUrlA) { $AdminBaseUrlA.TrimEnd('/') } else { "https://$($admins[0].host)" }); B = $(if ($AdminBaseUrlB) { $AdminBaseUrlB.TrimEnd('/') } else { "https://$($admins[1].host)" }) }
 

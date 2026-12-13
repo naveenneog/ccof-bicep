@@ -2,6 +2,13 @@
 
 # ---------------------------------------------------------------- stage 0: read-only checks
 
+# Stage 1 refuses a non-empty RG unless sharedResourceGroup is true; then it runs a guarded what-if instead.
+function Get-StgStage0RgNotice {
+    param($Cfg, [int]$Count)
+    if ([bool]$Cfg.sharedResourceGroup) { return "NOTE: $($Cfg.resourceGroup) holds $Count resources and no Stage 1 state exists here; sharedResourceGroup is true, so Stage 1 runs a guarded what-if and stops on any Modify or Delete of them." }
+    return "WARNING: $($Cfg.resourceGroup) holds $Count resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG."
+}
+
 function Invoke-Stage0 {
     param($Cfg)
     $report = [ordered]@{}
@@ -13,7 +20,7 @@ function Invoke-Stage0 {
     if ($exists) {
         $items = @(Invoke-StgAzJson @('resource', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup))
         $report.resourceGroup.resourceCount = $items.Count
-        if ($items.Count -and -not (Read-StgState $Cfg).stages['1']) { Write-Host "WARNING: $($Cfg.resourceGroup) holds $($items.Count) resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG." -ForegroundColor Yellow }
+        if ($items.Count -and -not (Read-StgState $Cfg).stages['1']) { Write-Host (Get-StgStage0RgNotice $Cfg $items.Count) -ForegroundColor Yellow }
     }
     $providers = 'Microsoft.Web', 'Microsoft.DocumentDB', 'Microsoft.Storage', 'Microsoft.Network', 'Microsoft.OperationalInsights', 'Microsoft.Insights', 'Microsoft.ManagedIdentity', 'Microsoft.ApiManagement', 'Microsoft.AlertsManagement'
     $report.providers = [ordered]@{}
