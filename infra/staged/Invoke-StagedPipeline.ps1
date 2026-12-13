@@ -52,7 +52,7 @@ function Sync-StgPipelineState {
     param([ValidateSet('pull', 'push')] [string]$Direction, [string]$StateUrl, [string]$StateDirectory, [scriptblock]$RunAz = ${function:Invoke-StgPipelineAz})
     $t = ConvertFrom-StgStateUrl $StateUrl
     # Primary: state.json and entra-finalize.json. DR region B (standby.stateDirectory): its phase files too.
-    foreach ($file in @('state.json', 'entra-finalize.json', 'cosmos-capacity.json', 'cosmos-locations.json', 'cosmos-throughput-preview.json', 'frontdoor-state.json', 'frontdoor-origin-private.json')) {
+    foreach ($file in @('state.json', 'entra-finalize.json', 'cosmos-capacity.json', 'cosmos-locations.json', 'cosmos-throughput-preview.json', 'frontdoor-state.json', 'frontdoor-origin-private.json', 'standby.state.json')) {
         $blob = if ($t.prefix) { "$($t.prefix)/$file" } else { $file }
         $local = Join-Path $StateDirectory $file
         $common = @('--account-name', $t.account, '--container-name', $t.container, '--name', $blob, '--auth-mode', 'login')

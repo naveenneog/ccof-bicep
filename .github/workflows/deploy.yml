@@ -158,13 +158,23 @@ jobs:
           ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standbyState -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
           try {
             # The DR configuration omits "entra" under deferGrants: Invoke-DrPrerequisites then makes no Graph read.
-            pwsh -NoProfile -File infra/dr/Invoke-DrPrerequisites.ps1 -ConfigPath $env:DR_CONFIG
-            if ($LASTEXITCODE) { throw 'DR prerequisites failed' }
+            $apply = '${{ inputs.apply }}' -eq 'true'
+            # Discover, then Bootstrap (identity shells); Verify only after an applied Bootstrap.
+            $evidence = Join-Path $standbyState 'prerequisites'
+            foreach ($p in @('Discover', 'Bootstrap') + @(if ($apply) { 'Verify' })) {
+              $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrPrerequisites.ps1', '-Phase', $p, '-ConfigPath', $env:DR_CONFIG, '-EvidenceDirectory', $evidence)
+              if ($apply -and $p -ceq 'Bootstrap') { $a += '-Apply' }
+              pwsh @a
+              if ($LASTEXITCODE) { throw "DR prerequisites $p failed (exit $LASTEXITCODE)" }
+            }
             foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
               $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $env:DR_CONFIG)
-              if ('${{ inputs.apply }}' -eq 'true' -and $phase -ne 'Verify') { $a += '-Apply' }
+              if ($apply -and $phase -ne 'Verify') { $a += '-Apply' }
               pwsh @a
               if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
+              # A preview stops at the first phase not yet applied: the next phases read its record.
+              $record = Join-Path $standbyState 'standby.state.json'
+              if (-not $apply -and -not ((Test-Path $record) -and (Get-Content -Raw $record | ConvertFrom-Json -AsHashtable).phases[$phase])) { Write-Host "preview stops at $phase (not applied yet)"; break }
             }
           } finally {
             ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly push -StateDirectory $standbyState -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'

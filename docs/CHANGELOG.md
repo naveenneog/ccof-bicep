@@ -25,6 +25,13 @@
   `verify.triggerSyncDeferred` with a warning; the code deployment syncs the triggers. Any other error, and
   every run after code exists, behaves as before (tested). Upgrade impact: none for deployed environments
   (Stage 7 already recorded, so the default path is unchanged).
+- fix(cicd): the DR job called `Invoke-DrPrerequisites.ps1` without its mandatory `-Phase` and
+  `-EvidenceDirectory`, so the DR job could not start in CI. It now runs Discover, Bootstrap (`-Apply` with
+  apply) and, after an applied Bootstrap, Verify. A DR preview stops at the first phase not yet applied
+  instead of failing with `phase_order`. Upgrade impact: pipeline steps only.
+- fix(staged): `-SyncOnly push|pull` now moves `standby.state.json` (the DR phase records). Before, a DR rerun
+  from another runner lost them and had to start again from Data. Upgrade impact: one more blob in the `/dr`
+  prefix; pulling a prefix without it changes nothing.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

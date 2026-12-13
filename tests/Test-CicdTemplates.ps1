@@ -46,6 +46,10 @@ foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
     # A clean runner has no node_modules: Stage 5, Stage 7 and the DR Code phase run npx tsc, which otherwise fetches an unrelated 'tsc' package.
     $npm = [regex]::Matches($text, 'npm ci --ignore-scripts --no-audit --no-fund')
     Assert-Contract ($npm.Count -eq 3 -and $npm[0].Index -lt $text.IndexOf('-Stages 4,5 ') -and $npm[1].Index -lt $text.IndexOf('-Stages 6,7 ') -and $npm[2].Index -lt $text.IndexOf('Invoke-DrStandby.ps1')) "$name must run npm ci before Stages 4-5, Stages 6-7 and the DR phases."
+    # Invoke-DrPrerequisites.ps1 has mandatory -Phase and -EvidenceDirectory: without them a CI shell cannot prompt and fails.
+    $prereq = @([regex]::Matches($text, "(?m)^[^#\r\n]*Invoke-DrPrerequisites\.ps1[^\r\n]*") | ForEach-Object Value)
+    Assert-Contract ($prereq.Count -ge 1 -and -not @($prereq | Where-Object { $_ -notmatch "'-Phase'" -or $_ -notmatch "'-EvidenceDirectory'" }).Count -and $text -match "'Discover', 'Bootstrap'") "$name must run the DR prerequisites with -Phase (Discover, Bootstrap, Verify) and -EvidenceDirectory: $($prereq -join ' | ')"
+    Assert-Contract ($text -match 'preview stops at') "$name DR preview must stop at the first phase not yet applied."
     Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
 }
 
