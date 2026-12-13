@@ -32,6 +32,9 @@
 - fix(staged): `-SyncOnly push|pull` now moves `standby.state.json` (the DR phase records). Before, a DR rerun
   from another runner lost them and had to start again from Data. Upgrade impact: one more blob in the `/dr`
   prefix; pulling a prefix without it changes nothing.
+- fix(cicd): the GitHub `dr-standby` job never set `AZURE_CONFIG_DIR`, which the DR scripts require outside
+  Cloud Shell, so every DR phase exited 2. It now sets it to `$RUNNER_TEMP/azure-dr` before `azure/login`
+  (Azure DevOps `AzureCLI@2` already sets it). Upgrade impact: GitHub DR job only.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

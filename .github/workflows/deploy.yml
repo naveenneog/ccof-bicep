@@ -143,6 +143,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The DR scripts require an explicit Azure CLI profile (AZURE_CONFIG_DIR) outside Cloud Shell; set it before sign-in.
+      - shell: bash
+        run: echo "AZURE_CONFIG_DIR=$RUNNER_TEMP/azure-dr" >> $GITHUB_ENV
       - uses: azure/login@v2
         with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
       - run: az bicep install

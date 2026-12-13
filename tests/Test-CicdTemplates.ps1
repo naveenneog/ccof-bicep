@@ -24,6 +24,9 @@ foreach ($stages in '-Stages 0 ', '-Stages 1,2 ', '-Stages 3 ', '-Stages 4,5 ', 
     Assert-Contract ($gh.Contains($stages) -and $ado.Contains($stages)) "Both templates must run Invoke-StagedPipeline $stages."
 }
 Assert-Contract (([regex]::Matches($gh, "Invoke-StagedPipeline\.ps1 -ConfigPath [^\n]*-StateUrl '\$\{\{ vars\.CCOF_STATE_URL \}\}'")).Count -eq 5) 'Every deploy.yml stage job must resume from the blob state URL.'
+# The DR scripts refuse to run without AZURE_CONFIG_DIR (outside Cloud Shell). AzureCLI@2 sets it; azure/login does not.
+$drJob = $gh.Substring($gh.IndexOf('  dr-standby:'))
+Assert-Contract ($drJob -match 'AZURE_CONFIG_DIR=\$RUNNER_TEMP/[^\n]*>> \$GITHUB_ENV' -and $drJob.IndexOf('AZURE_CONFIG_DIR') -lt $drJob.IndexOf('azure/login')) 'deploy.yml dr-standby must set AZURE_CONFIG_DIR before azure/login.'
 
 # Azure DevOps: workload identity service connection, ManualValidation in agentless jobs.
 Assert-Contract (([regex]::Matches($ado, 'task: ManualValidation@1')).Count -eq 3 -and ([regex]::Matches($ado, 'pool: server')).Count -eq 3) 'azure-pipelines.yml must have three ManualValidation gates in agentless jobs.'
