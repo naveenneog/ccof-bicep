@@ -53,6 +53,10 @@ foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
     $prereq = @([regex]::Matches($text, "(?m)^[^#\r\n]*Invoke-DrPrerequisites\.ps1[^\r\n]*") | ForEach-Object Value)
     Assert-Contract ($prereq.Count -ge 1 -and -not @($prereq | Where-Object { $_ -notmatch "'-Phase'" -or $_ -notmatch "'-EvidenceDirectory'" }).Count -and $text -match "'Discover', 'Bootstrap'") "$name must run the DR prerequisites with -Phase (Discover, Bootstrap, Verify) and -EvidenceDirectory: $($prereq -join ' | ')"
     Assert-Contract ($text -match 'preview stops at') "$name DR preview must stop at the first phase not yet applied."
+    # Shells and Network refuse -Apply without explicit approvals; CI takes them only from a variable set after sign-off.
+    $varRef = if ($name -ceq 'deploy.yml') { '\$\{\{ vars\.CCOF_DR_APPROVALS \}\}' } else { '\$env:CCOFDRAPPROVALS' }
+    Assert-Contract ($text -match "\`$approvals = [^\n]*$varRef" -and $text -match "'PrivateNetworkChanges', 'PublicApimBootstrap', 'PublicFunctionAccess', 'CosmosThroughputReduction'" -and $text -match '"-Approve\$_"') "$name must map the DR approvals variable to -Approve<name> switches and refuse unknown names."
+    Assert-Contract ($text -notmatch "'-Approve(PrivateNetworkChanges|PublicApimBootstrap|PublicFunctionAccess|CosmosThroughputReduction)'") "$name must not hard-code a DR approval."
     Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
 }
 

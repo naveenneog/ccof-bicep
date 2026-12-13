@@ -7,6 +7,8 @@
 #   ccofStateUrl             https://<account>.blob.core.windows.net/<container>/<env> (Storage Blob Data Contributor)
 #   approvers                users/groups notified by ManualValidation
 #   entraValidatorConnection optional service connection with Graph Application.Read.All + GroupMember.Read.All
+#   ccofDrApprovals          optional, DR apply only: approvals given for region B, comma-separated, from
+#                            PublicApimBootstrap, PublicFunctionAccess, PrivateNetworkChanges, CosmosThroughputReduction
 # Private endpoints (functionsPublicNetworkAccess Disabled, private Cosmos, Stages 6-7, DR Network/Code) need a
 # self-hosted agent pool inside the VNet: set agentPool to it. Microsoft-hosted agents work only for public endpoints.
 # Every job resumes from the stage state in the blob container, so a rerun skips the stages already verified.
@@ -164,6 +166,11 @@ stages:
                     try {
                       # The DR configuration omits "entra" under deferGrants: no Graph read in the prerequisites.
                       $apply = '${{ parameters.apply }}' -eq 'True'
+                      # Shells and Network -Apply need security and network sign-off: list the approvals given (comma-separated) in the
+                      # ccofDrApprovals variable, e.g. PublicApimBootstrap,PrivateNetworkChanges. Empty: those phases stop and ask.
+                      $approvals = @("$env:CCOFDRAPPROVALS" -split '[,\s]+' | Where-Object { $_ })
+                      $unknown = @($approvals | Where-Object { $_ -cnotin 'PrivateNetworkChanges', 'PublicApimBootstrap', 'PublicFunctionAccess', 'CosmosThroughputReduction' })
+                      if ($unknown.Count) { throw "DR approvals: unknown $($unknown -join ', ')" }
                       # Discover, then Bootstrap (identity shells); Verify only after an applied Bootstrap.
                       $evidence = Join-Path $standbyState 'prerequisites'
                       foreach ($p in @('Discover', 'Bootstrap') + @(if ($apply) { 'Verify' })) {
@@ -174,7 +181,7 @@ stages:
                       }
                       foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
                         $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $drConfig)
-                        if ($apply -and $phase -ne 'Verify') { $a += '-Apply' }
+                        if ($apply -and $phase -ne 'Verify') { $a += '-Apply'; $a += @($approvals | ForEach-Object { "-Approve$_" }) }
                         pwsh @a
                         if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
                         # A preview stops at the first phase not yet applied: the next phases read its record.

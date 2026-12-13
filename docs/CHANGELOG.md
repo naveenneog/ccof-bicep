@@ -41,6 +41,11 @@
   exists (`Sync-StgPipelineState -AllFiles`). The stage path keeps the early stop (tested). Upgrade impact:
   `-SyncOnly pull` with no `state.json` makes a few more read-only `blob exists` calls; with a `state.json`
   it is identical.
+- fix(cicd): the DR job never passed `-ApprovePublicApimBootstrap`, `-ApprovePublicFunctionAccess` or
+  `-ApprovePrivateNetworkChanges`, so Shells and Network always stopped in CI. Approvals now come from an
+  optional variable (GitHub `CCOF_DR_APPROVALS`, Azure DevOps `ccofDrApprovals`), set after security and
+  network sign-off; unknown names are refused. Upgrade impact: none. When the variable is unset, these phases stop
+  and ask for approval as before.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

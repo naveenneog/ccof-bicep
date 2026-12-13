@@ -16,6 +16,8 @@ name: deploy
 #                       ["self-hosted","ccof-vnet"]. Default "ubuntu-latest" works only for public endpoints.
 #   ENTRA_VALIDATOR_CLIENT_ID  optional: identity with Graph Application.Read.All + GroupMember.Read.All for the
 #                       post-grant validation job; without it the Entra admin runs the same command locally.
+#   CCOF_DR_APPROVALS   optional, DR apply only: approvals given for region B, comma-separated, from PublicApimBootstrap,
+#                       PublicFunctionAccess, PrivateNetworkChanges, CosmosThroughputReduction. Empty: Shells/Network stop.
 
 on:
   workflow_dispatch:
@@ -162,6 +164,11 @@ jobs:
           try {
             # The DR configuration omits "entra" under deferGrants: Invoke-DrPrerequisites then makes no Graph read.
             $apply = '${{ inputs.apply }}' -eq 'true'
+            # Shells and Network -Apply need security and network sign-off: list the approvals given (comma-separated) in the
+            # CCOF_DR_APPROVALS variable, e.g. PublicApimBootstrap,PrivateNetworkChanges. Empty: those phases stop and ask.
+            $approvals = @("${{ vars.CCOF_DR_APPROVALS }}" -split '[,\s]+' | Where-Object { $_ })
+            $unknown = @($approvals | Where-Object { $_ -cnotin 'PrivateNetworkChanges', 'PublicApimBootstrap', 'PublicFunctionAccess', 'CosmosThroughputReduction' })
+            if ($unknown.Count) { throw "DR approvals: unknown $($unknown -join ', ')" }
             # Discover, then Bootstrap (identity shells); Verify only after an applied Bootstrap.
             $evidence = Join-Path $standbyState 'prerequisites'
             foreach ($p in @('Discover', 'Bootstrap') + @(if ($apply) { 'Verify' })) {
@@ -172,7 +179,7 @@ jobs:
             }
             foreach ($phase in 'Data', 'Shells', 'Grants', 'Config', 'Network', 'Code', 'Verify') {
               $a = @('-NoProfile', '-File', 'infra/dr/Invoke-DrStandby.ps1', '-Phase', $phase, '-ConfigPath', $env:DR_CONFIG)
-              if ($apply -and $phase -ne 'Verify') { $a += '-Apply' }
+              if ($apply -and $phase -ne 'Verify') { $a += '-Apply'; $a += @($approvals | ForEach-Object { "-Approve$_" }) }
               pwsh @a
               if ($LASTEXITCODE) { throw "DR phase $phase failed (exit $LASTEXITCODE); rerun resumes after reconciling" }
               # A preview stops at the first phase not yet applied: the next phases read its record.
