@@ -69,7 +69,7 @@ if (-not $Validate) {
     return
 }
 
-$checks = @(Test-StgDeferredEntraGrants -Cfg $cfg -Stage1 $s1 -Stage4 $s4 -StandbySyncPrincipalIds $standbySync.ToArray())
+$checks = @(Test-StgDeferredEntraGrants -Cfg $cfg -Stage1 $s1 -Stage4 $s4 -StandbySyncPrincipalIds $standbySync.ToArray() -StandbyAdminHosts $standbyHosts.ToArray())
 foreach ($c in $checks) { Write-Host ("{0} {1} {2}" -f ($(if ($c.ok) { 'PASS' } else { 'MISSING' })), $c.check, $c.detail) -ForegroundColor ($(if ($c.ok) { 'Green' } else { 'Yellow' })) }
 $missing = @($checks | Where-Object { -not $_.ok })
 $evidence = [ordered]@{ checkedAt = [DateTime]::UtcNow.ToString('o'); resourceGroup = $cfg.resourceGroup; complete = ($missing.Count -eq 0); checks = $checks }

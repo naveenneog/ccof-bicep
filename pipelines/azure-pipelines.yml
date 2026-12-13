@@ -96,6 +96,10 @@ stages:
         pool: { name: '${{ parameters.agentPool }}' }
         steps:
           - checkout: self
+          - task: NodeTool@0
+            inputs: { versionSpec: '22.x' }
+          # Stage 5 compiles the gateway policy and workbook renderers (npx tsc needs the root devDependencies).
+          - script: npm ci --ignore-scripts --no-audit --no-fund
           - task: AzureCLI@2
             inputs:
               azureSubscription: $(azureServiceConnection)
@@ -124,6 +128,7 @@ stages:
           - checkout: self
           - task: NodeTool@0
             inputs: { versionSpec: '22.x' }
+          - script: npm ci --ignore-scripts --no-audit --no-fund
           - task: AzureCLI@2
             inputs:
               azureSubscription: $(azureServiceConnection)
@@ -141,6 +146,7 @@ stages:
               - checkout: self
               - task: NodeTool@0
                 inputs: { versionSpec: '22.x' }
+              - script: npm ci --ignore-scripts --no-audit --no-fund
               - task: AzureCLI@2
                 inputs:
                   azureSubscription: $(azureServiceConnection)
@@ -226,5 +232,13 @@ stages:
               scriptLocation: inlineScript
               inlineScript: |
                 ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
-                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -Validate
+                $standby = @()
+                $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                if ($drConfig) {
+                  $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                  $sd = [string]$dr.standby.stateDirectory
+                  $standby = @(if ([IO.Path]::IsPathRooted($sd)) { $sd } else { [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $sd)) })
+                  ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby[0] -StateUrl '$(ccofStateUrl)/dr'
+                }
+                ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -StandbyStateDirectory $standby -Validate
                 # Stage 8 acceptance needs a pilot user's token: run it interactively, not from this identity.

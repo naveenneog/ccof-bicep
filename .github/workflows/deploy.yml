@@ -103,6 +103,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: azure/login@v2
         with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      # Stage 5 compiles the gateway policy and workbook renderers (npx tsc needs the root devDependencies).
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: az bicep install
       - shell: pwsh
         run: ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}' -Stages 4,5 -Apply:$${{ inputs.apply }}
@@ -118,6 +122,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: azure/login@v2
         with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
       - run: az bicep install
@@ -137,6 +142,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: '22' }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: azure/login@v2
         with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
       - run: az bicep install
@@ -208,7 +214,14 @@ jobs:
         shell: pwsh
         run: |
           ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}'
-          ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -Validate
+          $standby = @()
+          if ('${{ inputs.dr_config_path }}') {
+            $dr = Get-Content -Raw '${{ inputs.dr_config_path }}' | ConvertFrom-Json
+            $sd = [string]$dr.standby.stateDirectory
+            $standby = @(if ([IO.Path]::IsPathRooted($sd)) { $sd } else { [IO.Path]::GetFullPath((Join-Path (Split-Path '${{ inputs.dr_config_path }}' -Parent) $sd)) })
+            ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby[0] -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+          }
+          ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory $env:STATE_DIR -StandbyStateDirectory $standby -Validate
       - name: Without a validator identity
         if: vars.ENTRA_VALIDATOR_CLIENT_ID == ''
         shell: pwsh
@@ -216,7 +229,7 @@ jobs:
           @(
             '### Post-grant validation is run by the Entra admin',
             '```powershell',
-            "pwsh -File infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory <downloaded state> -Validate",
+            "pwsh -File infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath $env:CONFIG -StateDirectory <downloaded state> -StandbyStateDirectory <downloaded DR state, with DR> -Validate",
             '```',
             'Then Stage 8 acceptance as a pilot user (needs a user token; not the pipeline identity):',
             '```powershell',

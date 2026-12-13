@@ -358,11 +358,13 @@ $script:valGraph = @{
     'sp:00000003-0000-0000-c000-000000000000' = @{ id = 'sp-graph'; appRoles = @(@{ id = 'gr-gm'; value = 'GroupMember.Read.All' }, @{ id = 'gr-u'; value = 'User.Read.All' }, @{ id = 'gr-a'; value = 'Application.Read.All' }) }
     'servicePrincipals/p-sync/appRoleAssignments' = @{ value = @(@{ resourceId = 'sp-graph'; appRoleId = 'gr-gm' }, @{ resourceId = 'sp-graph'; appRoleId = 'gr-u' }) }
     'groups/g-1' = @{ id = 'g-1'; securityEnabled = $true }
+    'app:a-adm' = @{ id = 'o-adm'; appId = 'a-adm'; spa = @{ redirectUris = @('https://lab-admin.azurewebsites.net/api/console', 'https://lab-admin.azurewebsites.net/api/console-v3') } }
 }
 # The fake keeps Invoke-QsAz's guard: an argument with ( ) | & < > ^ or " is refused before az runs (found live in infysim).
 function Get-StgGraph { param([string]$Path)
     if ($Path -match '[()|&<>^"]') { throw "refused az argument with a shell metacharacter: $Path" }
     if ($Path -match "^servicePrincipals\?\`$filter=appId eq '([^']+)'") { $sp = $script:valGraph["sp:$($Matches[1])"]; return @{ value = @($sp | Where-Object { $_ }) } }
+    if ($Path -match "^applications\?\`$filter=appId eq '([^']+)'") { $app = $script:valGraph["app:$($Matches[1])"]; return @{ value = @($app | Where-Object { $_ }) } }
     $key = ($Path -split '\?')[0]; if ($script:valGraph.Contains($key)) { return $script:valGraph[$key] }; throw "Request_ResourceNotFound (fake): $Path" }
 $val = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d)
 $failed = @($val | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
@@ -371,6 +373,16 @@ Assert-Contract (@($val | Where-Object { $_.ok -and $_.check -match 'service pri
 $script:valGraph.Remove('sp:a-res')
 $failed = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
 Assert-Contract (($failed -join ' ') -match 'service principal a-res') 'Post-grant validation must report a missing enterprise application as a failed check, not stop.'
+# Admin console sign-in needs the SPA redirects the 'admin-redirects' step registers, in region A and each DR region B host.
+$redirOk = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { $_.check -match 'admin redirect' })
+Assert-Contract ($redirOk.Count -eq 2 -and @($redirOk | Where-Object { -not $_.ok }).Count -eq 0) "Post-grant validation must pass the registered region A admin redirects. got: $(($redirOk | ForEach-Object { "$($_.check)=$($_.ok)" }) -join '; ')"
+$redirB = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d -StandbyAdminHosts @('lab-admin-b.azurewebsites.net') | Where-Object { -not $_.ok -and $_.check -match 'admin redirect' } | ForEach-Object { $_.check })
+Assert-Contract ($redirB.Count -eq 2 -and ($redirB -join ' ') -match 'lab-admin-b\.azurewebsites\.net/api/console-v3') "Post-grant validation must report a missing region B admin redirect. failed: $($redirB -join '; ')"
+$script:valGraph['app:a-adm'].spa.redirectUris = @('https://lab-admin.azurewebsites.net/api/console')
+$redirA = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { -not $_.ok -and $_.check -match 'admin redirect' } | ForEach-Object { $_.check })
+Assert-Contract ($redirA.Count -eq 1 -and $redirA[0] -match 'lab-admin\.azurewebsites\.net/api/console-v3') "Post-grant validation must report a missing region A console-v3 redirect. failed: $($redirA -join '; ')"
+$noAdmin = @(Test-StgDeferredEntraGrants -Cfg ($cfgDefer.Clone() | ForEach-Object { $_.stage1 = @{ includeAdmin = $false }; $_ }) -Stage1 $s1Defer -Stage4 $d | Where-Object { $_.check -match 'admin redirect' })
+Assert-Contract ($noAdmin.Count -eq 0) 'Without the admin app, no admin redirect is checked.'
 ${function:Get-StgGraph} = $savedGraphFake
 $stage7Src = (Get-Command Invoke-Stage7).Definition
 $planAt = $stage7Src.IndexOf('Get-StgStage7SnapshotPlan'); $codeAt = $stage7Src.IndexOf('Invoke-QsCode'); $snapAt = $stage7Src.IndexOf('snapshot --credential azure-cli')

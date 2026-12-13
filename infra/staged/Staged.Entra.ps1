@@ -285,7 +285,7 @@ function Get-StgDeferredEntraSteps {
 
 function Test-StgDeferredEntraGrants {
     # Read-only Microsoft Graph checks of the deferred steps; each missing grant is a failed check, never a stop.
-    param($Cfg, $Stage1, $Stage4, [string[]]$StandbySyncPrincipalIds = @())
+    param($Cfg, $Stage1, $Stage4, [string[]]$StandbySyncPrincipalIds = @(), [string[]]$StandbyAdminHosts = @())
     $checks = [Collections.Generic.List[object]]::new()
     $check = { param([string]$name, [scriptblock]$test)
         try { $r = & $test; $checks.Add([ordered]@{ check = $name; ok = [bool]$r.ok; detail = "$($r.detail)" }) }
@@ -309,6 +309,12 @@ function Test-StgDeferredEntraGrants {
                     @{ ok = [bool]($roleId -and @($assigned | Where-Object { $_.principalId -ieq $u -and $_.appRoleId -ieq $roleId }).Count) }
                 }
             }
+        }
+        # The same SPA redirect URIs the 'admin-redirects' step registers: region A and each DR region B host.
+        $script:admApp = $null; try { $script:admApp = @((Get-StgGraph "applications?`$filter=appId eq '$admId'").value) | Select-Object -First 1 } catch { }
+        $admHosts = @("$($Stage1.names.apps.admin.functionApp).azurewebsites.net") + @($StandbyAdminHosts | Where-Object { $_ })
+        foreach ($uri in @($admHosts | ForEach-Object { "https://$_/api/console"; "https://$_/api/console-v3" })) {
+            & $check "admin redirect $uri" { @{ ok = [bool]($script:admApp -and @($script:admApp.spa.redirectUris) -contains $uri) } }
         }
     }
     $graphSp = $null; try { $graphSp = & $spByAppId $script:GraphResourceAppId } catch { }

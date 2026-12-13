@@ -8,6 +8,17 @@
 - fix(staged): with `sharedResourceGroup: true`, Stage 0 no longer warns that "Stage 1 refuses a non-empty
   RG". It says Stage 1 runs a guarded what-if instead. Without `sharedResourceGroup` the warning text is
   unchanged (tested). Upgrade impact: none (message text only, no Azure call changed).
+- fix(staged): `Invoke-EntraFinalize.ps1 -Validate` now checks the admin SPA redirects
+  (`/api/console` and `/api/console-v3`) for region A and every DR host. Before, a missing region B
+  redirect passed validation. Upgrade impact: read-only Graph only; `-Validate` can now report
+  MISSING redirects (exit 1) that were previously unchecked.
+- fix(cicd): the GitHub and Azure DevOps templates run `npm ci --ignore-scripts` (and set up Node) before
+  Stages 4-5, Stages 6-7 and the DR phases. On a clean runner `npx tsc` downloaded the unrelated `tsc`
+  package and Stage 5 failed with `build_failed`. Post-grant validation now pulls the DR state and passes
+  `-StandbyStateDirectory`, so region B's sync grant and redirects are validated. Upgrade impact: none on
+  deployed resources (pipeline steps only); validation with a DR configuration checks region B too.
+- docs(cicd): the APIM backend `Tls13` key is accepted on StandardV2 and reads back `True`; `scmMinTlsVersion`
+  stays 1.2 with `minTlsVersion: '1.3'`.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

@@ -41,6 +41,11 @@ foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
     Assert-Contract ($i.rbac -lt $i.s3 -and $i.net -lt $i.s67 -and $i.s67 -lt $i.dr -and $i.dr -lt $i.steps -and $i.steps -lt $i.entra -and $i.entra -lt $i.validate) "$name must order: gate, Stage 3, gate, Stages 6-7, DR, Entra steps, Entra gate, validation."
     Assert-Contract ($text -match 'Invoke-DrPrerequisites\.ps1' -and $text -match 'standby\.stagedStateDirectory' -and $text -match '-SyncOnly push -StateDirectory \$standbyState') "$name DR job must read the primary state where region B expects it and push its own state."
     Assert-Contract ($text -match 'Invoke-EntraFinalize\.ps1 [^\n]*-StandbyStateDirectory \$standby [^\n]*-OutputPath') "$name must write the manual Entra steps for both regions."
+    # Found in the InfySim production rehearsal: -Validate without the DR state skipped region B's sync grant.
+    Assert-Contract ($text -match 'Invoke-EntraFinalize\.ps1 [^\n]*-StandbyStateDirectory \$standby -Validate') "$name must validate the Entra grants for both regions."
+    # A clean runner has no node_modules: Stage 5, Stage 7 and the DR Code phase run npx tsc, which otherwise fetches an unrelated 'tsc' package.
+    $npm = [regex]::Matches($text, 'npm ci --ignore-scripts --no-audit --no-fund')
+    Assert-Contract ($npm.Count -eq 3 -and $npm[0].Index -lt $text.IndexOf('-Stages 4,5 ') -and $npm[1].Index -lt $text.IndexOf('-Stages 6,7 ') -and $npm[2].Index -lt $text.IndexOf('Invoke-DrStandby.ps1')) "$name must run npm ci before Stages 4-5, Stages 6-7 and the DR phases."
     Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
 }
 

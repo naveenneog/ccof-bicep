@@ -83,21 +83,22 @@ Both templates follow the same job order:
 
 Stage 8 is then run by a pilot user. Each template allows one run at a time per environment.
 
-**Private endpoints** (Functions with public access disabled, private Cosmos, Stage 6-7 and DR Network/Code) need a self-hosted runner or agent inside the VNet, or a peered one. Hosted runners work only for public endpoints.
+**Private endpoints** (Functions with public access disabled, private Cosmos, Stage 6-7 and DR Network/Code) need a self-hosted runner or agent inside the VNet, or a peered one. Hosted runners work only for public endpoints. The state storage account needs a blob private endpoint the runner can reach if policy disables its public access.
 
 ## TLS 1.3 (PROD)
 
 | Service | Finding | Setting |
 |---|---|---|
-| Functions / App Service | `minTlsVersion` 1.3 is supported ([overview-tls](https://learn.microsoft.com/azure/app-service/overview-tls)) | `stage1.minTlsVersion: '1.3'` sets every Function App in regions A and B |
-| APIM | Client TLS 1.3 is on by default. Backend TLS 1.3 can be enabled ([protocols and ciphers](https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers)). | `stage1.apimBackendTls13: true` sets `...Gateway.Security.Backend.Protocols.Tls13`. **Unverified:** the key is not in the 2024-05-01 REST reference. |
+| Functions / App Service | `minTlsVersion` 1.3 is supported ([overview-tls](https://learn.microsoft.com/azure/app-service/overview-tls)) | `stage1.minTlsVersion: '1.3'` sets every Function App in regions A and B. `scmMinTlsVersion` (Kudu/deployment endpoint) stays 1.2: it is not changed by this setting. |
+| APIM | Client TLS 1.3 is on by default. Backend TLS 1.3 can be enabled ([protocols and ciphers](https://learn.microsoft.com/azure/api-management/api-management-howto-manage-protocols-ciphers)). | `stage1.apimBackendTls13: true` sets `...Gateway.Security.Backend.Protocols.Tls13`. The key is not in the 2024-05-01 REST reference, but ARM accepted it on an existing StandardV2 APIM and read it back as `True` (InfySim rehearsal, 2026-12-13). |
 | Front Door | TLS 1.3 is always on. The minimum TLS policy covers custom domains only ([end-to-end TLS](https://learn.microsoft.com/azure/frontdoor/end-to-end-tls)). | No change: the DR profile uses `*.azurefd.net`. |
 
 The defaults are unchanged. Stage 1 is create-only, so set these before the first deployment.
 
 ## Risks
 
-- The APIM backend Tls13 key is unverified. Test it in non-production first.
+- The APIM backend Tls13 key is accepted on StandardV2 but not documented in the REST reference. Read it back after Stage 1.
+- Stages 5 and 7 and the DR Code phase run `npx tsc`: the runner must run `npm ci` at the repository root first (both templates do). Without it npx fetches an unrelated `tsc` package and Stage 5 fails with `build_failed`.
 - A Stage 5 rerun rewrites app settings, so the optional admin Graph flags must also be set in the configuration.
 - The sync timer fails or logs until the Graph grant exists. This is expected.
 - The blob state has no lease. One-run-per-environment concurrency is the only guard.
