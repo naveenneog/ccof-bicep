@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { BLANK, ago, human } from "../lib/format.ts";
-import { errorMessage } from "../lib/api.ts";
+import { ApiFailure, errorMessage } from "../lib/api.ts";
 
 // ---- Icons: one stroke style, 20px grid, currentColor. Decorative unless labelled by their control. ----
 const paths: Record<string, string> = {
@@ -186,8 +186,19 @@ export function Pager({ offset, limit, returned, matched, onPage, label = "rows"
   );
 }
 
+type Box = { getBoundingClientRect(): { left: number; right: number } };
+// Horizontal only: a narrow tab strip shows the active tab without scrolling the page vertically.
+export function revealTab(strip: (Box & { scrollLeft: number }) | null, tab: Box | null) {
+  if (!strip || !tab) return;
+  const s = strip.getBoundingClientRect(), t = tab.getBoundingClientRect();
+  if (t.left < s.left) strip.scrollLeft += t.left - s.left;
+  else if (t.right > s.right) strip.scrollLeft += t.right - s.right;
+}
+
 export function Tabs({ tabs, active, onChange, label }: { tabs: { id: string; label: string }[]; active: string; onChange: (id: string) => void; label: string }) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => { revealTab(strip.current, refs.current[active] ?? null); }, [active]);
   const key = (e: React.KeyboardEvent, i: number) => {
     const n = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
     if (n === null) return;
@@ -197,7 +208,7 @@ export function Tabs({ tabs, active, onChange, label }: { tabs: { id: string; la
     refs.current[t.id]?.focus();
   };
   return (
-    <div className="tabs" role="tablist" aria-label={label}>
+    <div className="tabs" role="tablist" aria-label={label} ref={strip}>
       {tabs.map((t, i) => (
         <button key={t.id} ref={(el) => { refs.current[t.id] = el; }} role="tab" type="button" id={`tab-${t.id}`} aria-selected={active === t.id}
           aria-controls={`panel-${t.id}`} tabIndex={active === t.id ? 0 : -1} className="tab" onClick={() => onChange(t.id)} onKeyDown={(e) => key(e, i)}>
@@ -287,9 +298,10 @@ export function diff(before: unknown, after: unknown, path = "", out: Change[] =
   return out;
 }
 const show = (v: unknown) => v === null || v === undefined ? <span className="muted">(none)</span> : <code>{typeof v === "object" ? JSON.stringify(v) : String(v)}</code>;
-export function Review({ changes, onConfirm, onCancel, busy, error, title = "Review changes", confirmLabel = "Save changes", note }: {
-  changes: Change[]; onConfirm: () => void; onCancel: () => void; busy?: boolean; error?: unknown; title?: string; confirmLabel?: string; note?: ReactNode;
+export function Review({ changes, onConfirm, onCancel, onReload, busy, error, title = "Review changes", confirmLabel = "Save changes", note }: {
+  changes: Change[]; onConfirm: () => void; onCancel: () => void; onReload?: () => void; busy?: boolean; error?: unknown; title?: string; confirmLabel?: string; note?: ReactNode;
 }) {
+  const conflict = Boolean(onReload) && error instanceof ApiFailure && error.status === 412;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   return (
@@ -310,6 +322,7 @@ export function Review({ changes, onConfirm, onCancel, busy, error, title = "Rev
       {error ? <ErrorNote error={error} /> : null}
       <div className="review-actions">
         <Button variant="primary" onClick={onConfirm} busy={busy} disabled={changes.length === 0}>{confirmLabel}</Button>
+        {conflict && <Button onClick={onReload} disabled={busy}>Reload latest version</Button>}
         <Button variant="quiet" onClick={onCancel} disabled={busy}>Back to editing</Button>
       </div>
     </div>

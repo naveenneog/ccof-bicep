@@ -164,10 +164,16 @@ var adminDirectorySettings = union(
   (admin.?graphEnabled ?? false) ? { ADMIN_GRAPH_ENABLED: 'true' } : {},
   (admin.?userNamesEnabled ?? false) ? { ADMIN_USER_NAMES_ENABLED: 'true' } : {}
 )
+// Optional V2 integrations (docs/ADMIN-V2.md); validated by Get-StgAdminIntegrations. Unset emits nothing.
+var adminIntegrationSettings = union(
+  (admin.?retailPrices ?? false) ? { ADMIN_RETAIL_PRICES_ENABLED: 'true' } : {},
+  empty(admin.?costScope ?? '') ? {} : { ADMIN_COST_SCOPE: admin.costScope },
+  empty(admin.?healthTargets ?? []) ? {} : { ADMIN_HEALTH_TARGETS: string(admin.healthTargets) }
+)
 resource adminSettings 'Microsoft.Web/sites/config@2024-04-01' = if (adminEnabled) {
   parent: adminSite
   name: 'appsettings'
-  properties: union(empty(adminGatewayList) ? {} : { ADMIN_GATEWAY_RESOURCE_IDS: join(adminGatewayList, ',') }, adminOnboardingSettings, adminSelfServiceSettings, adminDirectorySettings, {
+  properties: union(empty(adminGatewayList) ? {} : { ADMIN_GATEWAY_RESOURCE_IDS: join(adminGatewayList, ',') }, adminOnboardingSettings, adminSelfServiceSettings, adminDirectorySettings, adminIntegrationSettings, {
     AzureWebJobsStorage__accountName: names.apps.?admin.?storageAccount ?? ''
     AzureWebJobsStorage__credential: 'managedidentity'
     APPLICATIONINSIGHTS_CONNECTION_STRING: adminInsights!.properties.ConnectionString

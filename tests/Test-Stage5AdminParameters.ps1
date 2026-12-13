@@ -115,6 +115,34 @@ try {
     try { $null = Invoke-Stage5 -Cfg $cfg } catch { $errorText = "$_" }
     if ($errorText -notmatch 'admin\.userNamesEnabled' -or $null -ne $script:captured -or $script:diagnosticsCalls -ne 0) { throw "A string Graph flag must fail before deployment: $errorText" }
     $cfg.admin.Remove('graphEnabled'); $cfg.admin.Remove('userNamesEnabled')
+    # Optional V2 integrations: unset/false keeps today's parameters exactly; values must be valid before any write.
+    $null = Invoke-Stage5 -Cfg $cfg
+    $baselineAdmin = ($script:captured.admin | ConvertTo-Json -Depth 20 -Compress)
+    foreach ($k in 'retailPrices', 'costScope', 'healthTargets') { if ($script:captured.admin.ContainsKey($k)) { throw "Unset admin.$k must be omitted." } }
+    $cfg.admin.retailPrices = $false; $cfg.admin.costScope = ''; $cfg.admin.healthTargets = @()
+    $null = Invoke-Stage5 -Cfg $cfg
+    if (($script:captured.admin | ConvertTo-Json -Depth 20 -Compress) -ne $baselineAdmin) { throw 'false/empty integration keys must leave Stage 5 parameters unchanged.' }
+    $scope = '/subscriptions/00000000-0000-4000-8000-000000000001/resourceGroups/ccof'
+    $targets = @(@{ name = 'resolver'; url = 'https://ccof-resolver.azurewebsites.net/api/health'; keySetting = 'ADMIN_PROBE_KEY_RESOLVER' }, @{ name = 'gateway'; url = 'https://ccof.azure-api.net/status-0123456789abcdef' })
+    $cfg.admin.retailPrices = $true; $cfg.admin.costScope = $scope; $cfg.admin.healthTargets = $targets
+    $null = Invoke-Stage5 -Cfg $cfg
+    if ($script:captured.admin.retailPrices -ne $true -or $script:captured.admin.costScope -ne $scope -or @($script:captured.admin.healthTargets).Count -ne 2 -or
+        $script:captured.admin.healthTargets[0].keySetting -ne 'ADMIN_PROBE_KEY_RESOLVER') { throw 'admin.retailPrices, admin.costScope and admin.healthTargets must reach Stage 5.' }
+    foreach ($bad in @(
+            @{ key = 'retailPrices'; value = 'true' },
+            @{ key = 'costScope'; value = '/subscriptions/not-a-guid' },
+            @{ key = 'healthTargets'; value = @(@{ name = 'x'; url = 'http://ccof.azurewebsites.net/' }) },
+            @{ key = 'healthTargets'; value = @(@{ name = 'x'; url = 'https://example.com/' }) },
+            @{ key = 'healthTargets'; value = @(@{ name = 'x'; url = 'https://ccof.azurewebsites.net/'; keySetting = 'OTHER_SECRET' }) },
+            @{ key = 'healthTargets'; value = @(@{ name = 'x'; url = 'https://ccof.azurewebsites.net/'; extra = 1 }) },
+            @{ key = 'healthTargets'; value = 'https://ccof.azurewebsites.net/' })) {
+        $saved = $cfg.admin[$bad.key]; $cfg.admin[$bad.key] = $bad.value
+        $script:captured = $null; $script:diagnosticsCalls = 0; $errorText = $null
+        try { $null = Invoke-Stage5 -Cfg $cfg } catch { $errorText = "$_" }
+        if ($errorText -notmatch "admin\.$($bad.key)" -or $null -ne $script:captured -or $script:diagnosticsCalls -ne 0) { throw "Malformed admin.$($bad.key) must fail before deployment: $errorText" }
+        $cfg.admin[$bad.key] = $saved
+    }
+    $cfg.admin.Remove('retailPrices'); $cfg.admin.Remove('costScope'); $cfg.admin.Remove('healthTargets')
     $script:fakeEntra.admin.appId = $null
     $script:diagnosticsCalls = 0; $script:captured = $null
     $errorText = $null

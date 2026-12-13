@@ -307,6 +307,42 @@ function Get-StgAdminDirectory {
     }
     return $result
 }
+function Get-StgAdminIntegrations {
+    # Optional V2 integrations (docs/ADMIN-V2.md). Stage 5 replaces every admin app setting, so they come from the
+    # staged config; unset/false/empty emits nothing (today's output). Roles for costScope stay a separate approval.
+    param($Cfg)
+    $result = @{}
+    if ($Cfg.admin -isnot [Collections.IDictionary]) { return $result }
+    $a = $Cfg.admin
+    if ($a.Contains('retailPrices')) {
+        if ($a.retailPrices -isnot [bool]) { throw 'stage5_admin_integrations_invalid: admin.retailPrices must be true or false.' }
+        if ($a.retailPrices) { $result.retailPrices = $true }
+    }
+    if ($a.Contains('costScope') -and $null -ne $a.costScope -and "$($a.costScope)" -ne '') {
+        if ($a.costScope -isnot [string] -or $a.costScope -notmatch '^/subscriptions/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:/resourceGroups/[^/\s]+)?$') {
+            throw 'stage5_admin_integrations_invalid: admin.costScope must be a subscription or resource group ID.'
+        }
+        $result.costScope = $a.costScope
+    }
+    if ($a.Contains('healthTargets') -and $null -ne $a.healthTargets) {
+        $targets = $a.healthTargets
+        if ($targets -is [string] -or $targets -is [Collections.IDictionary] -or $targets -isnot [Collections.IEnumerable]) {
+            throw 'stage5_admin_integrations_invalid: admin.healthTargets must be an array of {name, url, keySetting?}.'
+        }
+        $targets = @($targets)
+        if ($targets.Count -gt 30) { throw 'stage5_admin_integrations_invalid: admin.healthTargets allows at most 30 targets.' }
+        foreach ($t in $targets) {
+            # Same rule as the admin probe (admin/src/operations.ts): HTTPS to an Azure endpoint, no credentials in the URL.
+            $ok = $t -is [Collections.IDictionary] -and @($t.Keys | Where-Object { $_ -notin 'name', 'url', 'keySetting' }).Count -eq 0 -and
+                $t.name -is [string] -and $t.name.Trim().Length -and $t.url -is [string] -and
+                $t.url -cmatch '^https://[a-z0-9.-]+\.(azurewebsites\.net|azure-api\.net|services\.ai\.azure\.com|cognitiveservices\.azure\.com)(:443)?(/[^?#\s]*)?$' -and
+                (-not $t.Contains('keySetting') -or ($t.keySetting -is [string] -and $t.keySetting -cmatch '^ADMIN_PROBE_KEY_[A-Z0-9_]+$'))
+            if (-not $ok) { throw 'stage5_admin_integrations_invalid: admin.healthTargets entries need name, an https Azure endpoint url and an optional ADMIN_PROBE_KEY_* keySetting.' }
+        }
+        if ($targets.Count) { $result.healthTargets = $targets }
+    }
+    return $result
+}
 function Get-StgAdminSelfService {
     param([Collections.IDictionary]$Cfg)
     $result = @{}
@@ -608,6 +644,29 @@ function Write-StgParameters {
     return $file
 }
 
+function Write-StgAppSettingRemovals {
+    <# Preview only, read-only: a sites/config appsettings resource replaces the whole set, so warn (names only)
+       about live settings that the template does not emit and an apply would remove. #>
+    param($Changes)
+    foreach ($c in @($Changes)) {
+        if ([string]$c.changeType -ceq 'Create' -or $null -eq $c.after -or $null -eq $c.after.properties) { continue }
+        if ([string]$c.resourceId -notmatch '^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Web/sites/([^/]+)/config/appsettings$') { continue }
+        $sub, $rg, $app = $Matches[1], $Matches[2], $Matches[3]
+        $planned = $c.after.properties
+        $plannedNames = @(if ($planned -is [Collections.IDictionary]) { $planned.Keys } else { $planned.PSObject.Properties.Name })
+        try {
+            $live = @(Invoke-StgAzJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $sub, '--resource-group', $rg, '--name', $app) | ForEach-Object { [string]$_.name })
+        } catch {
+            Write-Warning "appsettings_preview_unavailable: could not read the live settings of $app; compare them by hand before -Apply."
+            continue
+        }
+        $removed = @($live | Where-Object { $_ -and $plannedNames -notcontains $_ } | Sort-Object -Unique)
+        if ($removed.Count) {
+            Write-Warning "appsettings_would_be_removed: -Apply replaces every app setting of $app; these live settings are not produced by the staged config and would be removed: $($removed -join ', '). Add them to the staged config where supported (docs/runbooks/ADMIN-SELF-SERVICE.md) or re-add them after the stage."
+        }
+    }
+}
+
 function Invoke-StgBicep {
     <# what-if (preview) or create (apply) of one stage template; returns the outputs as a hashtable. #>
     param($Cfg, [string]$Template, [string]$Name, [hashtable]$Parameters, [switch]$Apply)
@@ -620,6 +679,7 @@ function Invoke-StgBicep {
         $byType = $changes | Group-Object { $_.change } | ForEach-Object { "$($_.Name)=$($_.Count)" }
         Write-Host "what-if $Name : $($byType -join ', ')"
         foreach ($c in $changes) { Write-Host ("  {0,-8} {1}" -f $c.change, ($c.id -replace '^/subscriptions/[^/]+/resourceGroups/', '')) }
+        Write-StgAppSettingRemovals $raw.changes
         return $null
     }
     $started = [DateTime]::UtcNow

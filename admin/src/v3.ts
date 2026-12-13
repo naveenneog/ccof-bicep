@@ -449,7 +449,7 @@ async function routingRequest(path: string, method: string, url: URL, request: A
       throw err instanceof ValidationError ? new RoutingInvalid("invalid_backend", err.problems) : err;
     }
     const current = await deps.registry.read(backendId);
-    const match = request.headers("if-match");
+    const match = request.headers("if-match")?.trim();
     if (current && (!match || match === "*")) throw new ApiError(428, "if_match_required");
     if (current && current.etag !== match || !current && request.headers("if-none-match") !== "*") throw new ApiError(412, "etag_mismatch");
     const changed = diff((current?.doc ?? {}) as unknown as Doc, doc as unknown as Doc);
@@ -510,7 +510,9 @@ async function routingRequest(path: string, method: string, url: URL, request: A
   if (publication) {
     if (method !== "POST") throw new ApiError(405, "method_not_allowed");
     if (!actor.canWrite) throw new ApiError(403, "write_permission_required");
-    const projectId = decodeURIComponent(publication[1]);
+    let projectId: string;
+    try { projectId = decodeURIComponent(publication[1]); } catch { throw new ApiError(400, "invalid_project_id"); }
+    if (!isIdentifier(projectId)) throw new ApiError(400, "invalid_project_id");
     const body = parseJson(request.body, MAX_PLAN_BYTES);
     if (!isObject(body) || Object.keys(body).some((k) => !["revision", "poolBackendId", "verifiedTargets"].includes(k)) ||
       !Array.isArray(body.verifiedTargets) || body.verifiedTargets.length < 1 || body.verifiedTargets.length > 10 ||
@@ -519,6 +521,7 @@ async function routingRequest(path: string, method: string, url: URL, request: A
     }
     const current = await deps.projects.read(projectId);
     if (!current) throw new ApiError(404, "project_not_found");
+    if (current.doc.status === "retired") throw new ApiError(409, "project_retired");
     const f = isObject(current.doc.failover) ? current.doc.failover : null;
     if (!f) throw new ApiError(409, "failover_not_configured");
     if (body.revision !== f.revision) throw new ApiError(409, "revision_superseded");

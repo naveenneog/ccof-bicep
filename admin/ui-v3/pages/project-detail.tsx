@@ -74,7 +74,7 @@ export function ProjectDetail({ id, tab }: { id: string; tab: string }) {
       <Tabs label="Project sections" tabs={TABS} active={active} onChange={(t) => navigate(`/projects/${encodeURIComponent(id)}/${t}`)} />
       <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`} className="tab-panel">
         {saver.review ? (
-          <Review title={saver.review.title} changes={saver.review.changes} busy={saver.busy} error={saver.error} onConfirm={saver.confirm} onCancel={saver.cancel}
+          <Review title={saver.review.title} changes={saver.review.changes} busy={saver.busy} error={saver.error} onConfirm={saver.confirm} onCancel={saver.cancel} onReload={() => { saver.cancel(); q.reload(); }}
             note="Sent with the version you loaded (If-Match). If someone changed the project meanwhile, nothing is overwritten." />
         ) : active === "overview" ? <ProjectOverview project={project} />
           : active === "limits" ? <LimitsTab project={project} codes={codes} readOnly={readOnly} drafts={limitsDraft} setDrafts={setLimitsDraft} note={assistantNote}

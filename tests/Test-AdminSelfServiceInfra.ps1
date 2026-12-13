@@ -121,6 +121,9 @@ try {
     Assert ($settings.variables.adminDirectorySettings -match "graphEnabled.*ADMIN_GRAPH_ENABLED" -and $settings.variables.adminDirectorySettings -match "userNamesEnabled.*ADMIN_USER_NAMES_ENABLED") 'Stage 5 must map admin.graphEnabled and admin.userNamesEnabled.'
     $adminAppSettings = @($settings.resources | Where-Object { $_.type -eq 'Microsoft.Web/sites/config' -and $_.properties -match 'ADMIN_TENANT_ID' })[0]
     Assert ($adminAppSettings.properties -match "variables\('adminDirectorySettings'\)") 'The admin appsettings resource must include the Graph flags.'
+    Assert ($settings.variables.adminIntegrationSettings -match "retailPrices.*ADMIN_RETAIL_PRICES_ENABLED" -and $settings.variables.adminIntegrationSettings -match "costScope.*ADMIN_COST_SCOPE" -and
+        $settings.variables.adminIntegrationSettings -match "healthTargets.*ADMIN_HEALTH_TARGETS") 'Stage 5 must map admin.retailPrices, admin.costScope and admin.healthTargets.'
+    Assert ($adminAppSettings.properties -match "variables\('adminIntegrationSettings'\)") 'The admin appsettings resource must include the optional integrations.'
     foreach ($name in 'CCOF_APPLY_WORKER_ENABLED', 'CCOF_APPLY_WORKER_RESOURCE_ID', 'CCOF_APPLY_WORKER_IDENTITY_RESOURCE_ID', 'CCOF_APPLY_WORKER_PAIRS', 'ADMIN_CONFIG_CONTAINER') {
         Assert ($json.Contains($name)) "Worker settings must map $name."
     }

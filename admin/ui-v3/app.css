@@ -304,7 +304,7 @@ select.input option, select.input optgroup { color: var(--ink); background-color
 .tag-removable button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .notice { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); border-radius: var(--r-md); border: 1px solid var(--line); background: var(--chrome); font-size: var(--text-sm); }
-.notice > div { display: grid; gap: var(--s1); min-width: 0; }
+.notice > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); min-width: 0; overflow-wrap: anywhere; }
 .notice-warn { background: var(--warn-tint); border-color: var(--warn-line); }
 .notice-warn > .icon { color: var(--warn-ink); }
 .notice-danger { background: var(--danger-tint); border-color: var(--danger-line); }
@@ -503,7 +503,7 @@ button.donut-legend-row.is-selected { background: var(--primary-tint); border-co
 .crumbs button { padding: 0; border: 0; background: none; color: var(--link); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .crumbs [aria-current] { font-weight: 600; }
 .breakdown-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5) var(--s6); align-items: start; }
-.breakdown-grid > div { display: grid; gap: var(--s3); min-width: 0; }
+.breakdown-grid > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); min-width: 0; }
 .breakdown-grid h3 { font-size: var(--text-md); }
 .download-row { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .json-preview { margin: 0; max-height: 22rem; overflow: auto; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--chrome); font-family: var(--mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre; }

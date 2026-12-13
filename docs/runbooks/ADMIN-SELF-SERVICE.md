@@ -22,10 +22,16 @@ unset/false gates add no optional ARM grant. Supply JSON booleans, not strings.
 | `admin.workerResourceIds` | `ADMIN_WORKER_RESOURCE_IDS` | JSON array of approved worker pairs; emitted only with `applyNow` |
 | `admin.graphEnabled` | `ADMIN_GRAPH_ENABLED` | `true` only when opted in; Graph group lookups still need the existing manual consent |
 | `admin.userNamesEnabled` | `ADMIN_USER_NAMES_ENABLED` | `true` only when opted in; `User.Read.All` consent stays a manual step |
+| `admin.retailPrices` | `ADMIN_RETAIL_PRICES_ENABLED` | `true` only when opted in; outbound HTTPS to `prices.azure.com` ([ADMIN-V2.md](../ADMIN-V2.md)) |
+| `admin.costScope` | `ADMIN_COST_SCOPE` | Subscription or resource group ARM ID; absent when unset. Cost Management Reader stays a manual grant |
+| `admin.healthTargets` | `ADMIN_HEALTH_TARGETS` | JSON array of `{ name, url, keySetting? }` (https Azure endpoint, at most 30); absent when unset |
 
 Stage 5 replaces the whole admin app-setting set on every run. Settings added by hand in the portal,
-including `ADMIN_GRAPH_ENABLED` and `ADMIN_USER_NAMES_ENABLED`, are removed; set them in the staged
-config instead.
+including `ADMIN_GRAPH_ENABLED`, `ADMIN_USER_NAMES_ENABLED`, `ADMIN_RETAIL_PRICES_ENABLED`,
+`ADMIN_COST_SCOPE` and `ADMIN_HEALTH_TARGETS`, are removed; set them in the staged config instead.
+`ADMIN_PROBE_KEY_*` secrets referenced by `keySetting` have no staged key and must be re-added after
+Stage 5. The Stage 5 preview (without `-Apply`) reads the live settings and warns with
+`appsettings_would_be_removed`, listing by name every admin or worker setting the run would remove.
 
 Example fragment to merge into the **existing** staged config, replacing all example IDs/names:
 

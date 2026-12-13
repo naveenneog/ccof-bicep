@@ -22,7 +22,7 @@ export interface Job {
   requirements?: Requirement[];
   result?: unknown;
 }
-export interface HistoryVersion { versionId: string; createdAt: string; sourceEtag: string }
+export interface HistoryVersion { versionId: string; createdAt: string; sourceEtag: string | null }
 export interface HistoryPreview { versionId: string; etag: string; changes: Change[] }
 export interface SelfServiceProps { projectId: string; etag: string | null; readOnly: boolean; onChanged: () => void }
 export const LABELS: Record<OperationKind, string> = { "publish-routing": "Publish routing", apply: "Apply now" };

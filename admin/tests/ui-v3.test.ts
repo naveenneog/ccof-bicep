@@ -91,3 +91,10 @@ test("a malformed escape in the hash route keeps the console running", () => {
   assert.deepEqual(parseRoute("#/projects/A%2FB").parts, ["projects", "A/B"]);
   assert.deepEqual(parseRoute("").parts, ["overview"]);
 });
+
+test("breakdown columns and notices shrink to their track instead of overflowing the card", async () => {
+  const css = await readFile(new URL("../ui-v3/app.css", import.meta.url), "utf8");
+  // A column's implicit auto track grows to its widest unbreakable code (for example chargeback_not_configured).
+  assert.match(css, /\.breakdown-grid > div \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.notice > div \{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*overflow-wrap: anywhere/);
+});

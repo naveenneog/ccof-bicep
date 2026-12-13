@@ -11,6 +11,38 @@
   because it replaces all admin app settings. New optional booleans `admin.graphEnabled` and
   `admin.userNamesEnabled` emit them; strings are refused before any deployment. No new permission
   is requested; Graph consent stays manual.
+- fix(staged): Stage 5 likewise removed hand-added `ADMIN_RETAIL_PRICES_ENABLED`, `ADMIN_COST_SCOPE`
+  and `ADMIN_HEALTH_TARGETS`. New optional `admin.retailPrices` (boolean), `admin.costScope`
+  (subscription/RG ID) and `admin.healthTargets` (array of `{ name, url, keySetting? }`, using the
+  server's https/Azure-host/30-target rules) emit them. Malformed values are refused before any
+  deployment. Unset, false or empty values emit nothing, so the output is unchanged.
+- feat(staged): the preview of any stage that deploys `sites/config/appsettings` (Stage 5) reads the
+  live app settings and warns `appsettings_would_be_removed`, listing the names of live settings that
+  `-Apply` would remove (values are never printed). If an app cannot be read, it warns
+  `appsettings_preview_unavailable`. The check is read-only and `-Apply` is unchanged.
+- fix(admin): the configuration history "Source version" column was always empty, because stored
+  versions do not record a source ETag. The column is now hidden unless a row has one.
+- fix(admin): a 412 conflict in the settings review dialog had no way forward. A "Reload latest
+  version" button now discards the draft and refetches the project.
+- fix(admin): at narrow widths (390px) the active project tab could sit outside the scrolled tab strip.
+  The strip now scrolls it into view (horizontally only).
+- fix(admin): on an empty overview, long breakdown and notice text overflowed their cards.
+- fix(admin): backend `PUT /api/v3/backends/{id}` compared an untrimmed `If-Match`, so a padded valid
+  ETag returned 412. The header is now trimmed like the project routes; a blank one returns 428.
+- fix(admin): `POST /api/v3/routing/{id}/publication` accepted any project ID and retired projects.
+  It now returns 400 `invalid_project_id` (same identifier rule as elsewhere, safe decoding) and
+  409 `project_retired`, without writing.
+
+### Upgrade impact
+
+- All new Stage 5 keys are opt-in. With them unset, the parameters and Bicep output are identical
+  (tested). Setting any of them changes the Stage 5 hash, so Stage 5 reruns.
+- The preview warning only adds read-only `appsettings list` calls during preview. Apply, state,
+  evidence files and app settings are unchanged.
+- API (additive refusals only): backend PUT with a blank `If-Match` returns 428 instead of 412.
+  Publication of a retired project returns 409, and a malformed ID returns 400 instead of 404/500.
+  `infra/dr/Publish-ProjectRouting.ps1` lists active projects only, so it is unaffected.
+- The UI changes are presentation only; no API, Cosmos schema or setting names change.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

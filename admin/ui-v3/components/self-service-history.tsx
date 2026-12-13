@@ -10,12 +10,14 @@ interface RestoreRequest { preview: HistoryPreview; body: Readonly<{ reason: str
 export function HistoryVersions({ versions, readOnly, busy, onPreview }: {
   versions: HistoryVersion[]; readOnly: boolean; busy: boolean; onPreview: (versionId: string) => void;
 }) {
+  // Stored versions do not record the source project ETag today, so an always-empty column is hidden.
+  const hasSource = versions.some((r) => Boolean(r.sourceEtag));
   return <DataTable caption="Immutable configuration versions" rows={versions} rowKey={(r) => r.versionId}
     empty={<p className="empty-inline">No configuration versions have been captured yet. Existing project editing keeps working.</p>}
     columns={[
       { key: "createdAt", label: "Captured", render: (r) => when(r.createdAt) },
       { key: "versionId", label: "Version", render: (r) => <code className="wrap">{r.versionId}</code> },
-      { key: "sourceEtag", label: "Source version", render: (r) => <code className="wrap">{r.sourceEtag}</code> },
+      ...(hasSource ? [{ key: "sourceEtag", label: "Source version", render: (r: HistoryVersion) => <code className="wrap">{r.sourceEtag}</code> }] : []),
       { key: "preview", label: "Restore", render: (r) => <Button size="small" disabled={readOnly || busy} onClick={() => onPreview(r.versionId)}>Preview changes</Button> },
     ]} />;
 }

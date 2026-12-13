@@ -94,6 +94,12 @@ test("registering a backend: the circuit breaker is optional, writes need an edi
   const records = [...changeLog.records.values()].filter((r) => r.operation === "v3/backends");
   assert.equal(records.length, 3);
   assert.ok(records.some((r) => r.changes.some((c) => c.path === "circuitBreaker" && c.after === null)));
+  // Like project writes, surrounding whitespace from a proxy or hand-typed header is not a different version.
+  const padded = await v3("PUT", "backends/foundry-a", entry("acct-a"), { "if-match": ` ${String((json(updated).backend as Doc).etag)} ` });
+  assert.equal(padded.status, 200);
+  assert.equal((await v3("PUT", "backends/foundry-a", entry("acct-a", null), { "if-match": "  " })).status, 428);
+  assert.equal((await v3("PUT", "backends/foundry-a", entry("acct-a", null), { "if-match": etag })).status, 412);
+  assert.notEqual(registry.entries.get("foundry-a")!.doc.circuitBreaker, null);
 });
 
 test("enabling failover needs a primary with an enabled breaker; the registry then checks every fallback", async () => {
@@ -139,6 +145,19 @@ test("pending lists the pool plan; publication of the current revision activates
   assert.equal((await publish({ revision: 1, poolBackendId: "ccof-pool-other-r1" })).status, 422);
   assert.equal((await publish({ revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [] })).status, 422);
   assert.equal((await v3("POST", "routing/PROJECT02/publication", { revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [APIM] }, { authorization: "reader" })).status, 403);
+  // Same identifier rule as every other project route; a malformed escape is a 400, not a server error.
+  for (const id of ["bad%20id", "%E0", "-leading"]) {
+    const r = await v3("POST", `routing/${id}/publication`, { revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [APIM] });
+    assert.equal(r.status, 400, id);
+    assert.equal(json(r).error, "invalid_project_id");
+  }
+  const live = (await store.read("PROJECT02"))!;
+  const retiredEtag = await store.replace({ ...live.doc, status: "retired", retiredAt: "2026-10-23T09:00:00Z" } as never, live.etag);
+  const retired = await publish({ revision: 1, poolBackendId: plan.poolBackendId });
+  assert.equal(retired.status, 409);
+  assert.equal(json(retired).error, "project_retired");
+  assert.equal(((await store.read("PROJECT02"))!.doc.failover as Doc).active, null);
+  await store.replace({ ...live.doc } as never, retiredEtag);
   const done = await publish({ revision: 1, poolBackendId: plan.poolBackendId });
   assert.equal(done.status, 200);
   assert.equal(json(done).state, "verified");
