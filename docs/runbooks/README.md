@@ -17,6 +17,8 @@ Step-by-step guides. Read them in this order for a new deployment:
 
 Command reference for the deployment driver: [STAGED-DEPLOYMENT-V2.md](STAGED-DEPLOYMENT-V2.md).
 
+Production deployment through CI/CD or an operator VM, with the Entra grants as the last step: [PRODUCTION-DEPLOYMENT.md](PRODUCTION-DEPLOYMENT.md).
+
 Other ways to deploy, for specific situations:
 
 | Runbook | Use it when |

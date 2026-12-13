@@ -1,5 +1,11 @@
 # Change log
 
+## Unreleased - Production runbook
+
+- docs: `docs/runbooks/PRODUCTION-DEPLOYMENT.md`, the step-by-step production checklist (pre-checks, configuration
+  review, runner and state, Stages 0-7, DR region B, Entra steps last, verification, stop points) built from the
+  InfySim rehearsal of 2026-12-13. Linked from the runbooks index.
+
 ## Unreleased - InfySim production rehearsal fixes (2026-12-13)
 
 - fix(manual): `Invoke-SelfServiceAcceptance.ps1` read the admin host from the top level of
