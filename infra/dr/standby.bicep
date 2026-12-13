@@ -45,7 +45,11 @@ param maximumInstanceCount int = 40
 @allowed([512, 2048, 4096])
 param instanceMemoryMB int = 2048
 
-@description('Standby API Management: { sku: StandardV2, units, zoneRedundant (default false), publisherEmail, publisherName }.')
+@description('Same as the primary stage1.minTlsVersion.')
+@allowed(['1.2', '1.3'])
+param minTlsVersion string = '1.2'
+
+@description('Standby API Management: { sku: StandardV2, units, zoneRedundant (default false), backendTls13 (default false), publisherEmail, publisherName }.')
 param apim object
 
 var coreApps = [
@@ -71,6 +75,7 @@ module functionServices '../staged/function-service.bicep' = [for app in apps: {
     storageSku: storageSku
     maximumInstanceCount: maximumInstanceCount
     instanceMemoryMB: instanceMemoryMB
+    minTlsVersion: minTlsVersion
   }
 }]
 
@@ -83,6 +88,7 @@ module apimService '../staged/apim-service.bicep' = {
     sku: apim.?sku ?? 'StandardV2'
     units: apim.?units ?? 1
     zoneRedundant: apim.?zoneRedundant ?? false
+    backendTls13: apim.?backendTls13 ?? false
     publisherEmail: apim.publisherEmail
     publisherName: apim.publisherName
     workspaceId: workspaceId

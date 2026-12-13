@@ -165,6 +165,7 @@ if ($Child) {
                 if ($method -ceq 'patch') { $mock.regionAdded = $true; & $saveMock }
                 return (& $account)
             }
+            if ($method -ceq 'post' -and $path -match '/providers/Microsoft\.Web/sites/[^/]+-b-(sync|reconciler)/syncfunctiontriggers$') { return '' }
             if ($method -cne 'get') { throw "Unexpected ARM write: $method $path" }
             if ($path -match '/providers/Microsoft\.ManagedIdentity/identities/default$') {
                 return (@{ properties = @{ principalId = $k.apimPrincipal; clientId = $k.apimClient } } | ConvertTo-Json -Compress)
@@ -293,6 +294,8 @@ try {
     $config = Invoke-Shape 'Config'
     Check-Run 'Config apply' $config
     Check 'Config uses manual Entra redirects' ($config.output -match 'manual Entra verification: .*No Microsoft Graph call')
+    $triggerSyncs = @($config.calls | Where-Object { $_ -match '^rest --method post .*/syncfunctiontriggers' })
+    Check 'Config syncs only the standby workers'' triggers' ($triggerSyncs.Count -eq 2 -and -not @($triggerSyncs | Where-Object { $_ -notmatch '/sites/[^/]+-b-(sync|reconciler)/' }).Count) ($triggerSyncs -join '; ')
 
     $setStandbySku = { param($sku) $m = Get-Content -LiteralPath (Join-Path $scratch 'mock.json') -Raw | ConvertFrom-Json -AsHashtable; $m.standbyApimSku = $sku; $m | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $scratch 'mock.json') }
     & $setStandbySku 'BasicV2'

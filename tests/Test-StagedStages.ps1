@@ -92,8 +92,8 @@ Assert-Contract ((($adminScopes | Sort-Object) -join ',') -ceq 'adminConfig,proj
 $adminOptional = @($grants.variables.cosmosAssignments | Where-Object { $_.principal -eq 'admin' -and $_.when })
 Assert-Contract ($adminOptional.Count -eq 1 -and $adminOptional[0].container -ceq 'backends' -and $adminOptional[0].role -ceq 'custom:onbProjectWriter' -and $adminOptional[0].when -ceq 'onboarding' -and $grants.parameters.adminBackendOnboarding.defaultValue -eq $false) 'Admin backends access must be the opt-in create-only writer.'
 # The sync reads the admin console's removal-limit override: read-only, adminConfig only, and only with the admin app.
-$syncConfig = @($grants.variables.cosmosAssignments | Where-Object { $_.principal -ceq 'sync' -and $_.container -ceq 'adminConfig' })
-Assert-Contract ($syncConfig.Count -eq 1 -and $syncConfig[0].role -ceq '00000000-0000-0000-0000-000000000001') 'Sync access to adminConfig must be the built-in Data Reader only.'
+$syncConfig = @($grants.variables.cosmosAssignments | Where-Object { $_.principal -ceq 'sync' -and $_.container -ceq 'adminConfig' -and -not $_.when })
+Assert-Contract ($syncConfig.Count -eq 1 -and $syncConfig[0].role -ceq '00000000-0000-0000-0000-000000000001') 'Default sync access to adminConfig must be the built-in Data Reader only.'
 Assert-Contract ($grants.variables.activeAssignments -match "not\(equals\(lambdaVariables\('a'\)\.container, 'adminConfig'\)\), not\(empty\(coalesce\(tryGet\(parameters\('principals'\), 'admin'\)") 'adminConfig assignments must require the admin principal.'
 $settingsArm = Build-Arm 'infra\quickstart\modules\app-settings.bicep'
 Assert-Contract (($settingsArm.parameters.syncLimitsContainer.defaultValue -ceq '') -and ((Get-Content -Raw 'infra\staged\stage5-config.bicep') -match "syncLimitsContainer: \(admin\.\?enabled \?\? false\) \? 'adminConfig' : ''")) 'Stage 5 must set SYNC_LIMITS_CONTAINER=adminConfig only with the admin app.'
@@ -300,6 +300,90 @@ Assert-Contract ((Get-StgStage7SnapshotPlan @{ entra = @{}; sync = @{ mode = 'ap
 Assert-Contract ((Get-StgStage7SnapshotPlan @{ entra = @{ manualVerification = @{ confirmedBy = 'x'; confirmedOn = '2026-10-29' } }; sync = @{ mode = 'application-permission' } }) -ceq 'sync-timer') 'Stage 7 with entra.manualVerification must leave group membership to the sync timer.'
 $planErr = $null; try { $null = Get-StgStage7SnapshotPlan @{ entra = @{ manualVerification = @{ confirmedBy = 'x'; confirmedOn = '2026-10-29' } }; sync = @{ mode = 'delegated-snapshot' } } } catch { $planErr = "$_" }
 Assert-Contract ($planErr -match 'manual_verification_sync_mode' -and $planErr -match 'application-permission') 'Stage 7 with entra.manualVerification must refuse sync.mode delegated-snapshot, which needs the operator''s Graph token.'
+# entra.deferGrants (docs/CICD-ENTRA-LAST.md): a CI/CD identity with no Microsoft Graph permission runs Stages 0-7;
+# the registrations exist, and enterprise applications, app role assignments and Graph application permissions
+# are done by the customer's Entra admin after Stage 7. No confirmation is needed because nothing is claimed.
+$cfgDefer = $cfg4.Clone(); $cfgDefer.entra = $cfg4.entra.Clone(); $cfgDefer.entra.deferGrants = $true
+$cfgDefer.entra.adminEditors = @('00000000-0000-4000-8000-0000000000e1'); $cfgDefer.entra.adminReaders = @('00000000-0000-4000-8000-0000000000e2')
+$cfgDefer.sync = @{ mode = 'application-permission' }
+$cfgDefer.groups = @(@{ projectId = 'P1'; classification = 'STD'; groupId = 'g-1'; groupDisplayName = 'CCOF P1 STD'; members = @() })
+$script:s4graph.Clear(); $script:s4 = New-S4World
+$d = $null; $s4err = $null; try { $d = Invoke-Stage4 -Cfg $cfgDefer -Apply 6>$null } catch { $s4err = "$_" }
+Assert-Contract ($null -eq $s4err -and $script:s4graph.Count -eq 0 -and $script:s4.sends.Count -eq 0) "Stage 4 with entra.deferGrants must make no Microsoft Graph call and need no manualVerification. reads: $($script:s4graph -join '; ') error: $s4err"
+Assert-Contract ($d.verification -ceq 'deferred' -and $d.registrations.gatewayApi.appId -ceq 'a-gw' -and $d.registrations.resolverApi.appId -ceq 'a-res' -and $d.admin.appId -ceq 'a-adm' -and
+    $d.groups['P1/STD'].id -ceq 'g-1' -and -not $d.Contains('manualVerification')) 'Stage 4 with entra.deferGrants must record the configured IDs with verification deferred.'
+$cfgDeferMembers = $cfgDefer.Clone(); $cfgDeferMembers.groups = @(@{ projectId = 'P1'; classification = 'STD'; groupId = 'g-1'; members = @('u-1') })
+$s4err = $null; try { $null = Invoke-Stage4 -Cfg $cfgDeferMembers -Apply 6>$null } catch { $s4err = "$_" }
+Assert-Contract ($s4err -match 'deferred_grants' -and $s4err -match 'members' -and $script:s4graph.Count -eq 0) 'Stage 4 with entra.deferGrants must refuse group members it cannot add without Graph.'
+$deferRows = @(Get-StgWorkbookGroups -P $workbookParams -Stage4 $d)
+Assert-Contract ($script:workbookGraphCalls -eq 1 -and $deferRows[0].displayName -ceq 'CCOF P1 STD') 'Stage 5 with deferred Stage 4 must use the recorded group name without any Graph call.'
+Assert-Contract ((Get-StgStage7SnapshotPlan $cfgDefer) -ceq 'sync-timer') 'Stage 7 with entra.deferGrants must leave group membership to the sync timer.'
+$planErr = $null; try { $null = Get-StgStage7SnapshotPlan @{ entra = @{ deferGrants = $true }; sync = @{ mode = 'delegated-snapshot' } } } catch { $planErr = "$_" }
+Assert-Contract ($planErr -match 'deferred_grants_sync_mode' -and $planErr -match 'application-permission') 'Stage 7 with entra.deferGrants must refuse sync.mode delegated-snapshot.'
+Assert-Contract ((Get-StgStage7SnapshotPlan @{ entra = @{ deferGrants = $false }; sync = @{ mode = 'application-permission' } }) -ceq 'delegated') 'entra.deferGrants false must keep the delegated snapshot.'
+# Stage 0 reads the operator (/me) and the groups through Graph; a pipeline service principal has no /me and no Graph permission.
+$script:s4graph.Clear()
+$s0 = Get-StgStage0Entra $cfgDefer
+Assert-Contract ($script:s4graph.Count -eq 0 -and $s0.mode -ceq 'deferred') "Stage 0 with entra.deferGrants must make no Microsoft Graph call. reads: $($script:s4graph -join '; ')"
+$s0err = $null; try { $null = Get-StgStage0Entra $cfg4 } catch { $s0err = "$_" }
+Assert-Contract ($script:s4graph -contains 'me?$select=id,userPrincipalName' -and $s0err -match 'AADSTS53003') 'Stage 0 without deferral must keep its Graph checks.'
+$stage0Src = (Get-Command Invoke-Stage0).Definition
+Assert-Contract ($stage0Src -notmatch 'Get-StgGraph' -and $stage0Src -match 'Get-StgStage0Entra') 'Stage 0 must reach Graph only through Get-StgStage0Entra.'
+# Stage 0's non-empty-RG notice: unchanged default; with sharedResourceGroup it must not claim Stage 1 will refuse the RG.
+Assert-Contract ((Get-StgStage0RgNotice @{ resourceGroup = 'rg-x' } 4) -ceq 'WARNING: rg-x holds 4 resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG.') 'Without sharedResourceGroup the Stage 0 warning must stay unchanged.'
+$sharedNotice = Get-StgStage0RgNotice @{ resourceGroup = 'rg-x'; sharedResourceGroup = $true } 4
+Assert-Contract ($sharedNotice -notmatch 'refuses' -and $sharedNotice -match 'guarded what-if') "With sharedResourceGroup true Stage 0 must describe the guarded what-if, not a refusal. got: $sharedNotice"
+# The final Entra step: exact commands for the customer's Entra admin, from the recorded state, after Stage 7.
+$s1Defer = @{ principals = @{ sync = 'p-sync'; admin = 'p-admin'; resolver = 'p-res'; reconciler = 'p-rec' }; names = @{ apps = @{ admin = @{ functionApp = 'lab-admin' } } } }
+$steps = @(Get-StgDeferredEntraSteps -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d)
+$allCommands = ($steps | ForEach-Object { $_.commands }) -join "`n"
+Assert-Contract ($steps.Count -ge 5 -and @($steps | Where-Object { -not $_.id -or -not $_.who -or -not @($_.commands).Count }).Count -eq 0) 'Every deferred Entra step must have an id, who runs it, and commands.'
+foreach ($want in @('az ad sp create --id a-gw', 'az ad sp create --id a-res', 'az ad sp create --id a-adm', 'appRoleAssignmentRequired=true',
+    'Grant-SyncGraphPermissions.ps1 -SyncPrincipalId p-sync', '00000000-0000-4000-8000-0000000000e1', 'CCOF.Projects.Write', '00000000-0000-4000-8000-0000000000e2', 'CCOF.Projects.Read',
+    'https://lab-admin.azurewebsites.net/api/console-v3', 'g-1')) {
+    Assert-Contract ($allCommands.Contains($want)) "Deferred Entra steps must include '$want'."
+}
+Assert-Contract (-not $allCommands.Contains('@me')) 'Deferred Entra steps must not depend on the pipeline identity (@me).'
+$stepsNoAdmin = @(Get-StgDeferredEntraSteps -Cfg ($cfgDefer.Clone() | ForEach-Object { $_.stage1 = @{ includeAdmin = $false }; $_ }) -Stage1 $s1Defer -Stage4 $d)
+Assert-Contract (-not (($stepsNoAdmin | ForEach-Object { $_.commands }) -join "`n").Contains('a-adm')) 'Without the admin app, no admin step is listed.'
+$stepsB = @(Get-StgDeferredEntraSteps -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d -StandbySyncPrincipalIds @('p-sync-b') -StandbyAdminHosts @('lab-admin-b.azurewebsites.net'))
+$allB = ($stepsB | ForEach-Object { $_.commands }) -join "`n"
+Assert-Contract ($allB.Contains('-SyncPrincipalId p-sync-b') -and $allB.Contains('https://lab-admin-b.azurewebsites.net/api/console-v3')) 'Deferred Entra steps must include the DR region B sync identity grant and admin redirects.'
+# Post-grant validation (read-only Graph, run by the Entra admin or a reader): reports each missing grant.
+$savedGraphFake = ${function:Get-StgGraph}
+$script:valGraph = @{
+    'sp:a-gw' = @{ id = 'sp-gw' }; 'sp:a-res' = @{ id = 'sp-res' }
+    'sp:a-adm' = @{ id = 'sp-adm'; appRoleAssignmentRequired = $true; appRoles = @(@{ id = 'r-read'; value = 'CCOF.Projects.Read' }, @{ id = 'r-write'; value = 'CCOF.Projects.Write' }) }
+    'servicePrincipals/sp-adm/appRoleAssignedTo' = @{ value = @(@{ principalId = '00000000-0000-4000-8000-0000000000e1'; appRoleId = 'r-write' }) }
+    'sp:00000003-0000-0000-c000-000000000000' = @{ id = 'sp-graph'; appRoles = @(@{ id = 'gr-gm'; value = 'GroupMember.Read.All' }, @{ id = 'gr-u'; value = 'User.Read.All' }, @{ id = 'gr-a'; value = 'Application.Read.All' }) }
+    'servicePrincipals/p-sync/appRoleAssignments' = @{ value = @(@{ resourceId = 'sp-graph'; appRoleId = 'gr-gm' }, @{ resourceId = 'sp-graph'; appRoleId = 'gr-u' }) }
+    'groups/g-1' = @{ id = 'g-1'; securityEnabled = $true }
+    'app:a-adm' = @{ id = 'o-adm'; appId = 'a-adm'; spa = @{ redirectUris = @('https://lab-admin.azurewebsites.net/api/console', 'https://lab-admin.azurewebsites.net/api/console-v3') } }
+}
+# The fake keeps Invoke-QsAz's guard: an argument with ( ) | & < > ^ or " is refused before az runs (found live in infysim).
+function Get-StgGraph { param([string]$Path)
+    if ($Path -match '[()|&<>^"]') { throw "refused az argument with a shell metacharacter: $Path" }
+    if ($Path -match "^servicePrincipals\?\`$filter=appId eq '([^']+)'") { $sp = $script:valGraph["sp:$($Matches[1])"]; return @{ value = @($sp | Where-Object { $_ }) } }
+    if ($Path -match "^applications\?\`$filter=appId eq '([^']+)'") { $app = $script:valGraph["app:$($Matches[1])"]; return @{ value = @($app | Where-Object { $_ }) } }
+    $key = ($Path -split '\?')[0]; if ($script:valGraph.Contains($key)) { return $script:valGraph[$key] }; throw "Request_ResourceNotFound (fake): $Path" }
+$val = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d)
+$failed = @($val | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
+Assert-Contract ($failed.Count -eq 2 -and ($failed -join ' ') -match 'Application\.Read\.All' -and ($failed -join ' ') -match '0000000000e2') "Post-grant validation must report exactly the missing sync permission and reader assignment. failed: $($failed -join '; ')"
+Assert-Contract (@($val | Where-Object { $_.ok -and $_.check -match 'service principal a-gw' }).Count -eq 1 -and @($val | Where-Object { $_.ok -and $_.check -match 'group g-1' }).Count -eq 1) 'Post-grant validation must pass the grants that exist.'
+$script:valGraph.Remove('sp:a-res')
+$failed = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { -not $_.ok } | ForEach-Object { $_.check })
+Assert-Contract (($failed -join ' ') -match 'service principal a-res') 'Post-grant validation must report a missing enterprise application as a failed check, not stop.'
+# Admin console sign-in needs the SPA redirects the 'admin-redirects' step registers, in region A and each DR region B host.
+$redirOk = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { $_.check -match 'admin redirect' })
+Assert-Contract ($redirOk.Count -eq 2 -and @($redirOk | Where-Object { -not $_.ok }).Count -eq 0) "Post-grant validation must pass the registered region A admin redirects. got: $(($redirOk | ForEach-Object { "$($_.check)=$($_.ok)" }) -join '; ')"
+$redirB = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d -StandbyAdminHosts @('lab-admin-b.azurewebsites.net') | Where-Object { -not $_.ok -and $_.check -match 'admin redirect' } | ForEach-Object { $_.check })
+Assert-Contract ($redirB.Count -eq 2 -and ($redirB -join ' ') -match 'lab-admin-b\.azurewebsites\.net/api/console-v3') "Post-grant validation must report a missing region B admin redirect. failed: $($redirB -join '; ')"
+$script:valGraph['app:a-adm'].spa.redirectUris = @('https://lab-admin.azurewebsites.net/api/console')
+$redirA = @(Test-StgDeferredEntraGrants -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d | Where-Object { -not $_.ok -and $_.check -match 'admin redirect' } | ForEach-Object { $_.check })
+Assert-Contract ($redirA.Count -eq 1 -and $redirA[0] -match 'lab-admin\.azurewebsites\.net/api/console-v3') "Post-grant validation must report a missing region A console-v3 redirect. failed: $($redirA -join '; ')"
+$noAdmin = @(Test-StgDeferredEntraGrants -Cfg ($cfgDefer.Clone() | ForEach-Object { $_.stage1 = @{ includeAdmin = $false }; $_ }) -Stage1 $s1Defer -Stage4 $d | Where-Object { $_.check -match 'admin redirect' })
+Assert-Contract ($noAdmin.Count -eq 0) 'Without the admin app, no admin redirect is checked.'
+${function:Get-StgGraph} = $savedGraphFake
 $stage7Src = (Get-Command Invoke-Stage7).Definition
 $planAt = $stage7Src.IndexOf('Get-StgStage7SnapshotPlan'); $codeAt = $stage7Src.IndexOf('Invoke-QsCode'); $snapAt = $stage7Src.IndexOf('snapshot --credential azure-cli')
 $gatedSnapshot = [regex]::IsMatch($stage7Src, "if \(\`$snapshotPlan -ceq 'delegated'\) \{\s*\r?\n(?:(?!\} else \{).)*?snapshot --credential azure-cli", 'Singleline')
@@ -361,7 +445,16 @@ try {
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $bad = $false; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message -match 'stage1\.apimZoneRedundant requires stage1\.apimSku StandardV2 or PremiumV2' }
     Assert-Contract $bad 'Zone redundancy with BasicV2 must be refused.'
-    $c.stage1.apimSku = 'StandardV2'; $c.stage1.apimUnits = 1
+    $c.stage1.apimSku = 'StandardV2'
+    $c.stage1.minTlsVersion = '1.1'; $c.stage1.apimBackendTls13 = 'yes'
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $bad = ''; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message }
+    Assert-Contract ($bad -match "stage1\.minTlsVersion must be '1\.2' or '1\.3'" -and $bad -match 'stage1\.apimBackendTls13 must be true or false') "TLS settings outside 1.2/1.3 or a non-boolean backend TLS 1.3 must be refused. Got: $bad"
+    $c.stage1.minTlsVersion = '1.3'; $c.stage1.apimBackendTls13 = $true
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $read = Read-StgConfig $tmp
+    Assert-Contract ((Get-Stage1Parameters $read).minTlsVersion -ceq '1.3' -and (Get-Stage1Parameters $read).apimBackendTls13 -eq $true) 'PROD TLS 1.3 settings must reach the Stage 1 parameters.'
+    $c.stage1.Remove('minTlsVersion'); $c.stage1.Remove('apimBackendTls13'); $c.stage1.apimUnits = 1
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $zrWarnings = $null; $read = Read-StgConfig $tmp -WarningVariable zrWarnings -WarningAction SilentlyContinue
     Assert-Contract ($read.stage1.apimZoneRedundant -eq $true -and @($zrWarnings | Where-Object { "$_" -match 'stage1\.apimZoneRedundant with stage1\.apimUnits 1.*at least two units' }).Count -eq 1) 'Zone redundancy with one unit must be accepted with a warning (Learn: at least two units recommended).'
@@ -407,6 +500,36 @@ try {
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $read = Read-StgConfig $tmp
     Assert-Contract ($read.entra.manualVerification.confirmedBy -ceq 'Entra admin') 'A complete entra.manualVerification must be accepted.'
+    $c.entra.Remove('manualVerification')
+    $c.entra.deferGrants = 'yes'
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $bad = ''; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message }
+    Assert-Contract ($bad -match 'entra\.deferGrants must be true or false') 'A non-boolean entra.deferGrants must be refused.'
+    $c.entra.deferGrants = $true; $savedExisting = $c.entra.existing; $c.entra.Remove('existing'); $savedSync = $c.sync.mode; $c.sync.mode = 'delegated-snapshot'
+    $savedEditors = $c.entra.adminEditors; $c.entra.adminEditors = @('@me')
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $bad = ''; try { $null = Read-StgConfig $tmp } catch { $bad = $_.Exception.Message }
+    Assert-Contract ($bad -match 'entra\.deferGrants requires entra\.existing\.gatewayAppId' -and $bad -match 'entra\.deferGrants requires sync\.mode application-permission' -and $bad -match 'entra\.adminEditors.*object ID') "entra.deferGrants must be refused without existing application IDs, with sync.mode delegated-snapshot, or with @me. Got: $bad"
+    $c.entra.existing = $savedExisting; $c.sync.mode = 'application-permission'; $c.entra.adminEditors = @('00000000-0000-4000-8000-0000000000e1')
+    $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+    $read = Read-StgConfig $tmp
+    Assert-Contract ($read.entra.deferGrants -eq $true) 'A complete entra.deferGrants must be accepted without manualVerification.'
+    # Final Entra step end to end (child process, no Azure or Graph call): recorded Stages 1 and 4 -> Markdown + JSON.
+    $savedStateDir = $script:StateDir; $script:StateDir = Join-Path ([IO.Path]::GetTempPath()) "staged-finalize-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $script:StateDir | Out-Null
+    try {
+        Save-StgStage $read 1 $s1Defer
+        Save-StgStage $read 4 $d
+        $stepsPath = Join-Path $script:StateDir 'entra-steps.md'
+        $out = & pwsh -NoProfile -File (Join-Path $root 'infra\staged\Invoke-EntraFinalize.ps1') -ConfigPath $tmp -StateDirectory $script:StateDir -OutputPath $stepsPath 6>&1 2>&1 | Out-String
+        $json = if (Test-Path $stepsPath) { Get-Content -Raw ([IO.Path]::ChangeExtension($stepsPath, '.json')) | ConvertFrom-Json -AsHashtable } else { @() }
+        Assert-Contract ($LASTEXITCODE -eq 0 -and (Get-Content -Raw $stepsPath) -match 'az ad sp create --id a-gw' -and @($json).Count -ge 5 -and @($json)[0].id -ceq 'enterprise-applications') "Invoke-EntraFinalize must write the manual Entra steps from the recorded state. Output: $out"
+        $read.entra.deferGrants = $false; $c.entra.deferGrants = $false
+        $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
+        $out = & pwsh -NoProfile -File (Join-Path $root 'infra\staged\Invoke-EntraFinalize.ps1') -ConfigPath $tmp -StateDirectory $script:StateDir 2>&1 | Out-String
+        Assert-Contract ($LASTEXITCODE -ne 0 -and $out -match 'entra_finalize') 'Invoke-EntraFinalize must refuse a configuration without entra.deferGrants.'
+    } finally { Remove-Item -Recurse -Force $script:StateDir -ErrorAction SilentlyContinue; $script:StateDir = $savedStateDir }
+    $c.entra.Remove('deferGrants'); $c.sync.mode = $savedSync; $c.entra.adminEditors = $savedEditors
     $c.entra.Remove('manualVerification'); $c.entra.Remove('existing'); $c.groups = $savedGroups
     $c | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tmp -Encoding utf8NoBOM
     $c.reconciler.continuityGate = 'on'
@@ -761,5 +884,23 @@ try {
 } finally { Remove-Item -LiteralPath $stateDir -Recurse -Force -ErrorAction SilentlyContinue }
 $s1Params = @($s1.parameters.Keys)
 foreach ($k in $c.stage1.Keys) { Assert-Contract ($s1Params -contains $k) "Example stage1.$k is not a Stage 1 template parameter." }
+
+# TLS 1.3 for PROD (docs/CICD-ENTRA-LAST.md): config-driven, defaults unchanged (1.2, APIM backend TLS 1.3 off).
+Assert-Contract ($s1.parameters.minTlsVersion.defaultValue -ceq '1.2' -and (@($s1.parameters.minTlsVersion.allowedValues) -join ',') -ceq '1.2,1.3' -and $s1.parameters.apimBackendTls13.defaultValue -eq $false) 'Stage 1 must default to minimum TLS 1.2 and APIM backend TLS 1.3 off, and allow 1.3.'
+$s1Modules = @($s1.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' })
+$fnModule = @($s1Modules | Where-Object { $_.name -match 'stage1-' -and $_.properties.parameters.Contains('functionAppName') })[0]
+$apimModule = @($s1Modules | Where-Object { $_.properties.parameters.Contains('publisherEmail') })[0]
+Assert-Contract ($fnModule.properties.parameters.minTlsVersion.value -match "parameters\('minTlsVersion'\)" -and $apimModule.properties.parameters.backendTls13.value -match "parameters\('apimBackendTls13'\)") 'Stage 1 must pass minTlsVersion to every Function App and apimBackendTls13 to APIM.'
+$fnArm = Build-Arm 'infra\staged\function-service.bicep'
+$site = @(Get-Resources $fnArm | Where-Object { $_.type -eq 'Microsoft.Web/sites' })[0]
+Assert-Contract ($fnArm.parameters.minTlsVersion.defaultValue -ceq '1.2' -and $site.properties.siteConfig.minTlsVersion -match "parameters\('minTlsVersion'\)") 'Function App siteConfig.minTlsVersion must come from the minTlsVersion parameter.'
+$apimArm = Build-Arm 'infra\staged\apim-service.bicep'
+$apimTls = @($apimArm.resources | Where-Object { $_.type -eq 'Microsoft.ApiManagement/service' -and -not $_.existing } | ForEach-Object { $_.properties.customProperties })
+Assert-Contract ($apimArm.parameters.backendTls13.defaultValue -eq $false -and $apimTls.Count -eq 2 -and @($apimTls | Where-Object { $_ -ceq "[variables('tlsCustomProperties')]" }).Count -eq 2 -and
+    $apimArm.variables.tlsCustomProperties -ceq "[if(parameters('backendTls13'), createObject('Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls13', 'true'), null())]") 'Both APIM resources must set backend TLS 1.3 only when backendTls13 is true (null otherwise, as before).'
+$drArm = Build-Arm 'infra\dr\standby.bicep'
+$drModules = @($drArm.resources | Where-Object { $_.type -eq 'Microsoft.Resources/deployments' })
+Assert-Contract ($drArm.parameters.minTlsVersion.defaultValue -ceq '1.2' -and @($drModules | Where-Object { "$($_.properties.parameters.minTlsVersion.value)" -match "parameters\('minTlsVersion'\)" }).Count -ge 1 -and
+    @($drModules | Where-Object { "$($_.properties.parameters.backendTls13.value)" -match 'backendTls13' }).Count -eq 1) 'DR region B must take the same TLS settings.'
 
 "Staged stages: $passed checks passed (4 stage boundaries, negative control, Cosmos contract, network-last order and layout migration, network verify mode, driver and configuration). No Azure calls."

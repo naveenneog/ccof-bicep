@@ -179,6 +179,11 @@ function Save-DrPhase([string]$Name, $Value) {
     Write-DrStandbyJson $file $s
     Write-Host "phase $Name completed and verified; state $file" -ForegroundColor Green
 }
+function Test-DrPhaseDone([string]$Name) {
+    $file = Join-Path $standbyStateDir 'standby.state.json'
+    if (-not (Test-Path -LiteralPath $file)) { return $false }
+    return [bool](Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 100).phases[$Name]
+}
 function Get-DrPhase([string]$Name) {
     $file = Join-Path $standbyStateDir 'standby.state.json'
     $s = if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable -Depth 100 } else { $null }
@@ -357,6 +362,9 @@ switch ($Phase) {
         identities = $ids; includeAdmin = [bool]$primaryCfg.stage1.includeAdmin; functionsPublicNetworkAccess = [string]$dr.standby.functionsPublicNetworkAccess
         storagePublicNetworkAccess = [string]$dr.standby.storagePublicNetworkAccess
         apim = @{ sku = $bCfg.stage1.apimSku; zoneRedundant = [bool]$bCfg.stage1.apimZoneRedundant; units = $(if ($dr.standby.apim.PSObject.Properties['units']) { [int]$dr.standby.apim.units } else { 1 }); publisherEmail = $dr.standby.apim.publisherEmail; publisherName = $dr.standby.apim.publisherName } }
+    # Region B takes the primary TLS settings; absent keys keep the template defaults (and the deployment unchanged).
+    if ($primaryCfg.stage1.Contains('minTlsVersion')) { $params.minTlsVersion = [string]$primaryCfg.stage1.minTlsVersion }
+    if ($primaryCfg.stage1.Contains('apimBackendTls13')) { $params.apim.backendTls13 = [bool]$primaryCfg.stage1.apimBackendTls13 }
     $out = Invoke-StgBicep -Cfg $bCfg -Template '../dr/standby.bicep' -Name 'dr-standby-shells' -Apply:$Apply -Parameters $params
     if (-not $Apply) { return }
     $null = Assert-StgApimZoneRedundancy -Cfg $bCfg -ApimId $out.apimId
@@ -369,7 +377,7 @@ switch ($Phase) {
 'Grants' { $null = Get-DrPhase 'Shells'; $o = Invoke-Stage3 $bCfg -Apply:$Apply; if ($Apply) { Save-StgStage $bCfg 3 $o; Save-DrPhase 'Grants' @{ cosmosAssignments = @($o.cosmosAssignmentIds).Count } } }
 'Config' {
     $null = Get-DrPhase 'Grants'
-    $o = Invoke-Stage5 $bCfg -Apply:$Apply
+    $o = Invoke-Stage5 $bCfg -Apply:$Apply -CodePending:(-not (Test-DrPhaseDone 'Code'))
     $s1 = Get-StgStage $bCfg 1
     $adminHost = if ($s1.names.apps.Contains('admin')) { (Get-StgSite $bCfg $s1.names.apps.admin.functionApp).defaultHostName } else { '' }
     if ($s1.names.apps.Contains('admin') -and [string]::IsNullOrWhiteSpace([string]$adminHost)) {

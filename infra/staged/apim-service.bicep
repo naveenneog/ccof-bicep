@@ -18,6 +18,10 @@ param publisherName string
 param workspaceId string
 @description('Zone redundancy for a NEW Standard v2 or Premium v2 instance; it can be chosen only at creation. properties.zoneRedundant exists from API 2025-03-01-preview (docs/UNKNOWNS.md APIM-ZR-01), so only that path uses the preview API.')
 param zoneRedundant bool = false
+@description('Backend-side TLS 1.3 (optional per Learn api-management-howto-manage-protocols-ciphers). The customProperties key is not listed in the 2024-05-01 REST reference; verify on the tier before PROD (docs/CICD-ENTRA-LAST.md). Default off: customProperties stays null, as before.')
+param backendTls13 bool = false
+
+var tlsCustomProperties = backendTls13 ? { 'Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls13': 'true' } : null
 
 resource apimStandard 'Microsoft.ApiManagement/service@2024-05-01' = if (!zoneRedundant) {
   name: name
@@ -29,6 +33,7 @@ resource apimStandard 'Microsoft.ApiManagement/service@2024-05-01' = if (!zoneRe
     publisherEmail: publisherEmail
     publisherName: publisherName
     publicNetworkAccess: 'Enabled'
+    customProperties: tlsCustomProperties
   }
 }
 
@@ -42,6 +47,7 @@ resource apimZoneRedundant 'Microsoft.ApiManagement/service@2025-03-01-preview' 
     publisherEmail: publisherEmail
     publisherName: publisherName
     publicNetworkAccess: 'Enabled'
+    customProperties: tlsCustomProperties
     zoneRedundant: true
   }
 }

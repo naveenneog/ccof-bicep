@@ -1,5 +1,7 @@
 # Set up disaster recovery in Azure Cloud Shell (deployable parts)
 
+> **Superseded for code updates (2026-12-13):** use [UPDATE.md](UPDATE.md) — one build and one update command for every app in both regions, public or private. Building DR is unchanged; later code updates of either region use UPDATE.md. This page is kept for reference and still works.
+
 **For:** an operator who has finished the single-region deployment in
 [Deploy CCOF step by step](DEPLOY-STEP-BY-STEP.md) and now sets up the parts of disaster recovery (DR)
 that can be deployed today. **Time:** about one hour of commands; workspace replication can take up

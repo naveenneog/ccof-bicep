@@ -13,10 +13,11 @@ import type { FamilyPolicy } from "../components/limits.tsx";
 import { FAMILIES, bucketLabel, trendBuckets } from "../components/panels.tsx";
 import { useSession } from "../components/shell.tsx";
 import { OnboardingTab } from "../components/onboarding.tsx";
+import { SelfService } from "../components/self-service.tsx";
 
 const TABS = [
   { id: "overview", label: "Overview" }, { id: "limits", label: "Models & limits" }, { id: "groups", label: "Access groups" },
-  { id: "budgets", label: "Budgets" }, { id: "onboarding", label: "Onboarding" }, { id: "settings", label: "Settings" }, { id: "activity", label: "Activity" },
+  { id: "budgets", label: "Budgets" }, { id: "onboarding", label: "Onboarding" }, { id: "settings", label: "Settings" }, { id: "operations", label: "Operations" }, { id: "activity", label: "Activity" },
 ];
 const ok = (cap: any) => cap && (cap.state === "available" || cap.state === "partial");
 
@@ -73,7 +74,7 @@ export function ProjectDetail({ id, tab }: { id: string; tab: string }) {
       <Tabs label="Project sections" tabs={TABS} active={active} onChange={(t) => navigate(`/projects/${encodeURIComponent(id)}/${t}`)} />
       <div role="tabpanel" id={`panel-${active}`} aria-labelledby={`tab-${active}`} className="tab-panel">
         {saver.review ? (
-          <Review title={saver.review.title} changes={saver.review.changes} busy={saver.busy} error={saver.error} onConfirm={saver.confirm} onCancel={saver.cancel}
+          <Review title={saver.review.title} changes={saver.review.changes} busy={saver.busy} error={saver.error} onConfirm={saver.confirm} onCancel={saver.cancel} onReload={() => { saver.cancel(); q.reload(); }}
             note="Sent with the version you loaded (If-Match). If someone changed the project meanwhile, nothing is overwritten." />
         ) : active === "overview" ? <ProjectOverview project={project} />
           : active === "limits" ? <LimitsTab project={project} codes={codes} readOnly={readOnly} drafts={limitsDraft} setDrafts={setLimitsDraft} note={assistantNote}
@@ -98,7 +99,8 @@ export function ProjectDetail({ id, tab }: { id: string; tab: string }) {
                   {session.canWrite && !retired && <RetireSection project={project} etag={etag} onRetired={setProject} />}
                 </>
                   : active === "onboarding" ? <OnboardingTab project={project} codes={codes} />
-                    : <ActivityTab id={id} />}
+                    : active === "operations" ? <SelfService projectId={id} etag={etag} readOnly={readOnly} onChanged={q.reload} />
+                      : <ActivityTab id={id} />}
       </div>
     </div>
   );

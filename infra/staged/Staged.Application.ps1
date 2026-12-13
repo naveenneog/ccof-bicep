@@ -18,7 +18,7 @@ function New-StgQsContext {
 
 function Get-StgWorkbookGroups {
     param([Parameter(Mandatory)] $P, [Parameter(Mandatory)] $Stage4)
-    if ($Stage4 -is [Collections.IDictionary] -and $Stage4.Contains('verification') -and $Stage4.verification -ceq 'manual') {
+    if ($Stage4 -is [Collections.IDictionary] -and $Stage4.Contains('verification') -and $Stage4.verification -cin @('manual', 'deferred')) {
         foreach ($g in $P.groups) {
             $known = $Stage4.groups["$($g.projectId)/$($g.classification)"]
             if (-not $known -or [string]$known.id -ine [string]$g.groupId) {
@@ -36,7 +36,8 @@ function Get-StgWorkbookGroups {
 }
 
 function Invoke-Stage5 {
-    param($Cfg, [switch]$Apply)
+    # -CodePending: no code has been published yet (fresh install, Stage 7 or DR Code not run).
+    param($Cfg, [switch]$Apply, [switch]$CodePending)
     $s1 = Get-StgStage $Cfg 1; $null = Get-StgStage $Cfg 3; $entra = Get-StgStage $Cfg 4
     $ctx = New-StgQsContext $Cfg
     $apimSp = @{ appId = (Get-StgManagedIdentityClientId -ResourceId $ctx.Apim.id -PrincipalId $ctx.Apim.principalId) }
@@ -61,6 +62,7 @@ function Invoke-Stage5 {
     $report = (Get-Content -LiteralPath $wb.parametersPath -Raw | ConvertFrom-Json -AsHashtable -Depth 100).parameters
     $admin = @{ enabled = [bool]$Cfg.stage1.includeAdmin }
     if ($admin.enabled) {
+        $admin += Get-StgAdminSelfService $Cfg
         if ($entra.admin.appId -notmatch $script:Guid) { throw 'stage5_admin_identity_invalid: Stage 4 admin.appId must be a GUID; verify the Stage 4 record before continuing.' }
         $admin += @{ uiClientId = $entra.admin.appId; editorIds = @(); readerIds = @(); v3Enabled = ($Cfg.admin.v3Enabled -ne $false); extraAllowedClientIds = @($Cfg.admin.extraAllowedClientIds | Where-Object { $_ -match $script:Guid })
             clientId = $entra.registrations.developerSignIn.appId; gatewayUrl = $ctx.GatewayUrl; projectHeader = $Cfg.gateway.projectHeaderName }
@@ -84,6 +86,8 @@ function Invoke-Stage5 {
         if ($resourceIds.Count) { $admin.resourceIds = $resourceIds }
         if ($discoveryScopes.Count) { $admin.discoveryScopes = $discoveryScopes }
         if (Test-StgAdminBackendOnboarding $Cfg) { $admin.backendOnboarding = $true }
+        $admin += Get-StgAdminDirectory $Cfg
+        $admin += Get-StgAdminIntegrations $Cfg
     }
     $params = @{
         tenantId = $Cfg.tenantId; location = $Cfg.location; names = $ctx.P.names; cosmosEndpoint = $s1.cosmosEndpoint
@@ -98,7 +102,22 @@ function Invoke-Stage5 {
     $apimDiagnostics = Invoke-StgExistingApimDiagnostics -Cfg $Cfg -Stage1 $s1 -Apply:$Apply
     $out = Invoke-StgBicep -Cfg $Cfg -Template 'stage5-config.bicep' -Name (Get-StgDeploymentName $Cfg 'stage5-config') -Apply:$Apply -Parameters (Add-StgStandbyParameters $Cfg 5 $params)
     if (-not $Apply) { return $null }
-    $v = [ordered]@{ settings = [ordered]@{} }
+    # Flex Consumption schedules only the timers it learned at the last trigger sync; settings-gated
+    # registrations such as applyControl (CCOF_APPLY_WORKER_ENABLED) otherwise never fire.
+    # Before any code is published the empty Flex host cannot sync ("InternalServerError from host
+    # runtime"); the later code deployment syncs the triggers with these settings already in place.
+    $triggerDeferred = [Collections.Generic.List[string]]::new()
+    $triggerSync = @(foreach ($k in @('reconciler', 'sync') | Where-Object { $s1.names.apps.Contains($_) }) {
+        try { $null = Invoke-QsAz @('rest', '--method', 'post', '--url', "https://management.azure.com/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Web/sites/$($s1.names.apps[$k].functionApp)/syncfunctiontriggers?api-version=2024-04-01") }
+        catch {
+            if (-not ($CodePending -and "$_" -match 'from host runtime')) { throw }
+            Write-Warning "trigger_sync_deferred: $k has no code yet; its code deployment syncs the triggers."
+            $triggerDeferred.Add($k); continue
+        }
+        $k
+    })
+    $v = [ordered]@{ settings = [ordered]@{}; triggerSync = $triggerSync }
+    if ($triggerDeferred.Count) { $v.triggerSyncDeferred = @($triggerDeferred) }
     foreach ($k in @($s1.names.apps.Keys | Sort-Object)) {
         $names = @(Invoke-StgAzJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup, '--name', $s1.names.apps[$k].functionApp) | ForEach-Object { $_.name } | Sort-Object)
         Assert-Stg ($names.Count -ge 5) "$k has $($names.Count) settings"
@@ -141,10 +160,13 @@ function Get-StgStage7SnapshotPlan {
     # 'delegated': Stage 7 reads group membership with the operator's own Graph token and applies it.
     # 'sync-timer': entra.manualVerification means the operator has no Graph token (Conditional
     # Access); the sync identity's application permission reads the groups on its timer instead.
+    # entra.deferGrants: the same, and the timer succeeds once the Entra admin grants that permission.
     param($Cfg)
     $manual = $Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('manualVerification')
-    if (-not $manual) { return 'delegated' }
+    $deferred = Test-StgEntraDeferred $Cfg
+    if (-not $manual -and -not $deferred) { return 'delegated' }
     if ($Cfg.sync.mode -cne 'application-permission') {
+        if (-not $manual) { throw "deferred_grants_sync_mode: entra.deferGrants needs sync.mode application-permission; with $($Cfg.sync.mode) only the operator's Graph token could read the groups." }
         throw "manual_verification_sync_mode: entra.manualVerification needs sync.mode application-permission; with $($Cfg.sync.mode) only the operator's Graph token could read the groups."
     }
     return 'sync-timer'
@@ -161,7 +183,7 @@ function Invoke-Stage7 {
         Write-Host "preview: publish resolver, sync, reconciler$(if ($Cfg.stage1.includeAdmin) { ', admin' }) packages (OneDeploy), wait for their functions"
         Write-Host "preview: seed $(@($docs.projects).Count) projects and $(@($docs.backends).Count) backends through the sync app's registrySeed function"
         if ($snapshotPlan -ceq 'delegated') { Write-Host "preview: delegated snapshot of $(@($entra.groups.Values).Count) groups, applied through the sync app's snapshotApply function" }
-        else { Write-Host "preview: no delegated snapshot (entra.manualVerification); the sync timer reads $(@($entra.groups.Values).Count) groups with its Graph application permission" }
+        else { Write-Host "preview: no delegated snapshot (entra.manualVerification or entra.deferGrants); the sync timer reads $(@($entra.groups.Values).Count) groups with its Graph application permission" }
         Write-Host 'preview: write the client config.json for client.projectId/classification'
         return $null
     }
@@ -199,8 +221,8 @@ function Invoke-Stage7 {
         if ($LASTEXITCODE) { throw 'snapshot_apply_failed: infra/sync/Invoke-SnapshotApplyThroughFunction.ps1' }
         $result.snapshot = @{ sha256 = $sha; groups = @($entra.groups.Keys) }
     } else {
-        Write-Host 'no delegated snapshot (entra.manualVerification): the sync timer reads group membership with its Graph application permission'
-        $result.snapshot = @{ skipped = 'entra.manualVerification; sync timer (application-permission)'; groups = @($entra.groups.Keys) }
+        Write-Host 'no delegated snapshot (entra.manualVerification or entra.deferGrants): the sync timer reads group membership with its Graph application permission'
+        $result.snapshot = @{ skipped = 'entra.manualVerification or entra.deferGrants; sync timer (application-permission)'; groups = @($entra.groups.Keys) }
     }
     $client = Invoke-QsClient $ctx
     $null = & node (Join-Path $script:Repo 'client/bin/validate-config.mjs') $client.clientConfig

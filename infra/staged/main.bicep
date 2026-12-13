@@ -61,6 +61,13 @@ param maximumInstanceCount int = 40
 @allowed([512, 2048, 4096])
 param instanceMemoryMB int = 2048
 
+@description('Minimum inbound TLS version for every Function App. Set 1.3 for PROD; default unchanged.')
+@allowed(['1.2', '1.3'])
+param minTlsVersion string = '1.2'
+
+@description('Backend-side TLS 1.3 on a NEW APIM (apim-service.bicep). Default off.')
+param apimBackendTls13 bool = false
+
 var suffix = uniqueString(resourceGroup().id, prefix)
 var stem = '${prefix}-${suffix}'
 var storageStem = '${prefix}${suffix}'
@@ -128,6 +135,7 @@ module functionServices 'function-service.bicep' = [for app in apps: {
     storageSku: storageSku
     maximumInstanceCount: maximumInstanceCount
     instanceMemoryMB: instanceMemoryMB
+    minTlsVersion: minTlsVersion
   }
 }]
 
@@ -142,6 +150,7 @@ module apimService 'apim-service.bicep' = if (approveNewPublicApimBootstrap) {
     sku: apimSku
     units: apimUnits
     zoneRedundant: apimZoneRedundant
+    backendTls13: apimBackendTls13
     publisherEmail: apimPublisherEmail
     publisherName: apimPublisherName
     workspaceId: workspace.id

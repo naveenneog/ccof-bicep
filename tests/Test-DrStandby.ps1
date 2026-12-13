@@ -68,6 +68,17 @@ Check 'WAF policy attached through a security policy' (@(& $fdType 'Microsoft.Cd
 Check 'WAF mode is a parameter defaulting to Detection' ($fd.parameters.wafMode.defaultValue -ceq 'Detection' -and (@($fd.parameters.wafMode.allowedValues) -join ',') -ceq 'Detection,Prevention')
 $wafPolicy = "$((& $fdType 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies') | ConvertTo-Json -Depth 20)"
 Check 'WAF preserves the managed JavaScript challenge expiration' ($wafPolicy -match 'javascriptChallengeExpirationInMinutes.*30')
+$prop = { param($o, $n) if ($null -ne $o -and $o.PSObject.Properties[$n]) { $o.$n } else { $null } }
+$wafManaged = (& $fdType 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies')[0].properties.managedRules
+$drs = @($wafManaged.managedRuleSets | Where-Object { $_.ruleSetType -ceq 'Microsoft_DefaultRuleSet' })[0]
+$overrides = @(& $prop $drs 'ruleGroupOverrides' | Where-Object { $_ })
+$rfiRules = @($overrides | Where-Object { $_.ruleGroupName -ceq 'RFI' } | ForEach-Object { @(& $prop $_ 'rules') } | Where-Object { $_ })
+$urlExclusion = @($rfiRules | Where-Object { $_.ruleId -ceq '931130' } | ForEach-Object { @(& $prop $_ 'exclusions') } | Where-Object { $_ })
+Check 'WAF lets the admin register a backend URL: only rule 931130 skips only the JSON field "url"' (
+    @(& $prop $wafManaged 'exclusions' | Where-Object { $_ }).Count -eq 0 -and
+    @(& $prop $drs 'exclusions' | Where-Object { $_ }).Count -eq 0 -and $overrides.Count -eq 1 -and $rfiRules.Count -eq 1 -and
+    (& $prop $rfiRules[0] 'enabledState') -ceq 'Enabled' -and (& $prop $rfiRules[0] 'action') -ceq 'AnomalyScoring' -and $urlExclusion.Count -eq 1 -and
+    $urlExclusion[0].matchVariable -ceq 'RequestBodyJsonArgNames' -and $urlExclusion[0].selectorMatchOperator -ceq 'Equals' -and $urlExclusion[0].selector -ceq 'url')
 Check 'primary gateway drain control defaults off' ($fd.parameters.disablePrimaryOrigins.defaultValue -eq $false)
 Check 'primary admin drain control defaults off' ($fd.parameters.disablePrimaryAdminOrigins.defaultValue -eq $false)
 Check 'primary failure injection defaults off' ($fd.parameters.simulatePrimaryFailure.defaultValue -eq $false)
@@ -314,6 +325,8 @@ $getApp = { $script:graphCalls++; [pscustomobject]@{ id = 'obj1'; spa = [pscusto
 $patch = { param($app, $merged) $script:graphCalls++; $script:patched = $merged }
 $r = Invoke-DrAdminRedirects -Stage4 @{ verification = 'manual'; admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null
 Check 'admin redirects: manual Stage 4 makes no Graph call and lists both URIs' ($script:graphCalls -eq 0 -and $r.mode -ceq 'manual' -and (@($r.redirects) -join ',') -ceq 'https://b/api/console,https://b/api/console-v3')
+$r = Invoke-DrAdminRedirects -Stage4 @{ verification = 'deferred'; admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null
+Check 'admin redirects: deferred Stage 4 (entra.deferGrants) makes no Graph call and hands over both URIs' ($script:graphCalls -eq 0 -and $r.mode -ceq 'deferred' -and (@($r.redirects) -join ',') -ceq 'https://b/api/console,https://b/api/console-v3')
 $r = Invoke-DrAdminRedirects -Stage4 @{ admin = @{ appId = 'adm' } } -AdminHost 'b' -GetApp $getApp -PatchApp $patch 6>$null
 Check 'admin redirects: Graph preview reads but does not patch' ($script:graphCalls -eq 1 -and $null -eq $script:patched)
 $r = Invoke-DrAdminRedirects -Stage4 @{ admin = @{ appId = 'adm' } } -AdminHost 'b' -Apply -GetApp $getApp -PatchApp $patch 6>$null

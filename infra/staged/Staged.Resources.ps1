@@ -2,6 +2,13 @@
 
 # ---------------------------------------------------------------- stage 0: read-only checks
 
+# Stage 1 refuses a non-empty RG unless sharedResourceGroup is true; then it runs a guarded what-if instead.
+function Get-StgStage0RgNotice {
+    param($Cfg, [int]$Count)
+    if ([bool]$Cfg.sharedResourceGroup) { return "NOTE: $($Cfg.resourceGroup) holds $Count resources and no Stage 1 state exists here; sharedResourceGroup is true, so Stage 1 runs a guarded what-if and stops on any Modify or Delete of them." }
+    return "WARNING: $($Cfg.resourceGroup) holds $Count resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG."
+}
+
 function Invoke-Stage0 {
     param($Cfg)
     $report = [ordered]@{}
@@ -13,7 +20,7 @@ function Invoke-Stage0 {
     if ($exists) {
         $items = @(Invoke-StgAzJson @('resource', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup))
         $report.resourceGroup.resourceCount = $items.Count
-        if ($items.Count -and -not (Read-StgState $Cfg).stages['1']) { Write-Host "WARNING: $($Cfg.resourceGroup) holds $($items.Count) resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG." -ForegroundColor Yellow }
+        if ($items.Count -and -not (Read-StgState $Cfg).stages['1']) { Write-Host (Get-StgStage0RgNotice $Cfg $items.Count) -ForegroundColor Yellow }
     }
     $providers = 'Microsoft.Web', 'Microsoft.DocumentDB', 'Microsoft.Storage', 'Microsoft.Network', 'Microsoft.OperationalInsights', 'Microsoft.Insights', 'Microsoft.ManagedIdentity', 'Microsoft.ApiManagement', 'Microsoft.AlertsManagement'
     $report.providers = [ordered]@{}
@@ -51,15 +58,30 @@ function Invoke-Stage0 {
         Assert-Stg (-not $missing.Count) "backend $($b.id) lacks deployments: $($missing -join ', ')"
         $report.backends += [ordered]@{ id = $b.id; account = $acct.name; publicNetworkAccess = $acct.properties.publicNetworkAccess; deployments = @($b.deploymentInferenceGeo.Keys) }
     }
-    $me = Get-StgGraph 'me?$select=id,userPrincipalName'
-    $report.operator = @{ id = $me.id; upn = $me.userPrincipalName }
-    foreach ($g in @($Cfg.groups | Where-Object { $_.groupId })) {
-        $grp = Get-StgGraph "groups/$($g.groupId)?`$select=id,displayName,securityEnabled"
-        Assert-Stg ($grp.securityEnabled -eq $true) "group $($g.groupId) is not a security group"
-    }
+    $report.entra = Get-StgStage0Entra $Cfg
+    $report.operator = $report.entra.operator
     $null = Write-StgEvidence 'stage0.json' $report
     $report | ConvertTo-Json -Depth 10 | Write-Host
     return $report
+}
+
+function Get-StgStage0Entra {
+    # The signed-in operator and the configured groups through Microsoft Graph. With entra.deferGrants the
+    # deploying identity is a CI/CD service principal (no /me) without Graph permission; the group checks
+    # move to the final Entra step (docs/CICD-ENTRA-LAST.md).
+    param($Cfg)
+    if (Test-StgEntraDeferred $Cfg) {
+        Write-Host "Stage 0: Microsoft Graph checks deferred (entra.deferGrants): the security-group type of $(@($Cfg.groups | Where-Object { $_.groupId }).Count) groups is checked in the final Entra step."
+        return [ordered]@{ mode = 'deferred'; operator = $null; groupsChecked = @() }
+    }
+    $me = Get-StgGraph 'me?$select=id,userPrincipalName'
+    $checked = @()
+    foreach ($g in @($Cfg.groups | Where-Object { $_.groupId })) {
+        $grp = Get-StgGraph "groups/$($g.groupId)?`$select=id,displayName,securityEnabled"
+        Assert-Stg ($grp.securityEnabled -eq $true) "group $($g.groupId) is not a security group"
+        $checked += $g.groupId
+    }
+    return [ordered]@{ mode = 'graph'; operator = @{ id = $me.id; upn = $me.userPrincipalName }; groupsChecked = $checked }
 }
 
 # ---------------------------------------------------------------- stage 1: resources only
@@ -571,6 +593,9 @@ function Invoke-Stage3 {
         syncMode = $Cfg.sync.mode; apimPrincipalId = $apim.principalId; apimResourceId = $apim.id
         backends = @($Cfg.backends | ForEach-Object { @{ id = $_.id; subscriptionId = $_.subscriptionId; resourceGroup = $_.resourceGroup; accountName = $_.accountName; assignCognitiveServicesUser = ($_.assignCognitiveServicesUser -ne $false) } }) }
     if (Test-StgAdminBackendOnboarding $Cfg) { $params.adminBackendOnboarding = $true }
+    $optionalAdmin = Get-StgAdminSelfService $Cfg
+    if ($optionalAdmin.Contains('routingPublish') -and $Cfg.stage1.includeAdmin) { $params.adminGatewayResourceIds = @($Cfg.admin.gatewayResourceIds) }
+    if ($optionalAdmin.Contains('applyNow') -and $Cfg.stage1.includeAdmin) { $params.adminApplyNow = $true }
     $params = Add-StgStandbyParameters $Cfg 3 $params
     $out = Invoke-StgBicep -Cfg $Cfg -Template 'stage3-grants.bicep' -Name (Get-StgDeploymentName $Cfg 'stage3-grants') -Apply:$Apply -Parameters $params
     if (-not $Apply) { return $null }
@@ -578,8 +603,22 @@ function Invoke-Stage3 {
     $roleNames = @{ 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b' = 'Storage Blob Data Owner'; '3913510d-42f4-4e42-8a64-420c390055eb' = 'Monitoring Metrics Publisher'; '73c42c96-874c-492b-b04d-ab87d138a893' = 'Log Analytics Reader' }
     # The workspace is in the list for the primary; a standby region (infra/dr) shares the primary's.
     $ownedResourceIds = @(Get-StgStage1TargetIds $Cfg) + @($s1.workspaceId | Where-Object { $_ })
-    $rgAssignments = Select-StgOwnAssignments -Principals $s1.principals -Assignments @((Get-StgArm "/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Authorization/roleAssignments" '2022-04-01').value | Where-Object { (Test-StgExactResourceScope $_.properties.scope $ownedResourceIds) -and $_.properties.principalId -ine $apim.principalId })
+    $rgAssignments = @(Select-StgOwnAssignments -Principals $s1.principals -Assignments @((Get-StgArm "/subscriptions/$($Cfg.subscriptionId)/resourceGroups/$($Cfg.resourceGroup)/providers/Microsoft.Authorization/roleAssignments" '2022-04-01').value | Where-Object { (Test-StgExactResourceScope $_.properties.scope $ownedResourceIds) -and $_.properties.principalId -ine $apim.principalId }))
     $expectedAzure = @($out.storageOwnerDetails) + @($out.metricsPublisherDetails) + @($out.workspaceReaderDetails)
+    if ($optionalAdmin.Contains('routingPublish')) {
+        $v.routing = @()
+        $routingDetails = @($out.adminRoutingDetails | Where-Object { $_.principalId })
+        $expectedAzure += @($routingDetails | Where-Object { Test-StgExactResourceScope $_.scope $ownedResourceIds })
+        foreach ($expected in $routingDetails) {
+            $matches = @((Get-StgArm "$($expected.scope)/providers/Microsoft.Authorization/roleAssignments" '2022-04-01').value | Where-Object {
+                $_.properties.principalId -ieq $expected.principalId -and
+                $_.properties.roleDefinitionId -ieq $expected.roleDefinitionId -and
+                $_.properties.scope -ieq $expected.scope
+            })
+            Assert-Stg ($matches.Count -eq 1) "expected one optional admin routing grant on $($expected.scope); found $($matches.Count)"
+            $v.routing += $expected
+        }
+    }
     foreach ($expected in $expectedAzure) {
         $matches = @($rgAssignments | Where-Object {
             $_.properties.principalId -ieq $expected.principalId -and
@@ -594,7 +633,7 @@ function Invoke-Stage3 {
         $v.azure += [ordered]@{ principal = $k; assignments = @($ra | ForEach-Object { $id = ($_.properties.roleDefinitionId -split '/')[-1]; "$(if ($roleNames[$id]) { $roleNames[$id] } else { $id }) @ $(($_.properties.scope -split '/')[-1])" } | Sort-Object) }
     }
     $v.rgScopedAssignments = $rgAssignments.Count
-    $cosmos = Select-StgOwnAssignments -Principals $s1.principals -Assignments @(Invoke-StgAzJson @('cosmosdb', 'sql', 'role', 'assignment', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup, '--account-name', $s1.names.cosmosAccount))
+    $cosmos = @(Select-StgOwnAssignments -Principals $s1.principals -Assignments @(Invoke-StgAzJson @('cosmosdb', 'sql', 'role', 'assignment', 'list', '--subscription', $Cfg.subscriptionId, '--resource-group', $Cfg.resourceGroup, '--account-name', $s1.names.cosmosAccount)))
     Assert-Stg ($cosmos.Count -eq @($out.cosmosAssignmentDetails).Count) "Cosmos has $($cosmos.Count) data-role assignments, expected $(@($out.cosmosAssignmentDetails).Count)"
     foreach ($expected in $out.cosmosAssignmentDetails) {
         $matches = @($cosmos | Where-Object {

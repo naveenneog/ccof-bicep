@@ -13,8 +13,11 @@ Step-by-step guides. Read them in this order for a new deployment:
 | 6 | [DR-FRONT-DOOR.md](DR-FRONT-DOOR.md) | Operators putting Front Door in front of both regions after region B is built | Front Door Premium phases (deploy, approve private links, verify, lock down public access), admin code publishing after lockdown, drain and restore of the primary origins with the measured propagation times |
 | 7 | [ADMIN-UPDATE-FROM-VM.md](ADMIN-UPDATE-FROM-VM.md) | Operators publishing admin console updates and fix patches after Front Door lockdown | One-time VM setup (private endpoint, DNS, VM with managed identity, role), then each update: preview, publish through Run Command, verify, roll back |
 | 8 | [HEALTH-ALERTS.md](HEALTH-ALERTS.md) | Operators adding e-mail alerts after Step 8 (with or without Front Door) | Action group, availability tests and alert rules for the admin Health page's signals; preview, apply, test notification and removal from Cloud Shell; creates only its own tagged resources |
+| 9 | [UPDATE.md](UPDATE.md) | Operators shipping a code update or fix patch to an existing deployment | One build command and one update command for every Function App in both regions: Path A public, Path B private (from inside the VNet), Path C CI/CD; preview by default, settings and DR fences proven unchanged, rollback
 
 Command reference for the deployment driver: [STAGED-DEPLOYMENT-V2.md](STAGED-DEPLOYMENT-V2.md).
+
+Production deployment through CI/CD or an operator VM, with the Entra grants as the last step: [PRODUCTION-DEPLOYMENT.md](PRODUCTION-DEPLOYMENT.md).
 
 Other ways to deploy, for specific situations:
 

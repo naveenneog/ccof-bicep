@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { UI_HEADERS, serveUi, serveUiV3, v3Enabled } from "../src/ui.ts";
+import { parseRoute } from "../ui-v3/lib/router.ts";
 
 const srcV3 = fileURLToPath(new URL("../ui-v3/", import.meta.url));
 const srcV2 = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -83,4 +84,17 @@ test("Light and Dark themes keep text at 4.5:1 or better on every surface they u
     const t = tokens(block(sel));
     for (const [fg, bg] of pairs) assert.ok(contrast(t[fg], t[bg]) >= 4.5, `${sel} ${fg} on ${bg}: ${contrast(t[fg], t[bg]).toFixed(2)}`);
   }
+});
+
+test("a malformed escape in the hash route keeps the console running", () => {
+  assert.deepEqual(parseRoute("#/projects/%E0%A4%A/settings").parts, ["projects", "%E0%A4%A", "settings"]);
+  assert.deepEqual(parseRoute("#/projects/A%2FB").parts, ["projects", "A/B"]);
+  assert.deepEqual(parseRoute("").parts, ["overview"]);
+});
+
+test("breakdown columns and notices shrink to their track instead of overflowing the card", async () => {
+  const css = await readFile(new URL("../ui-v3/app.css", import.meta.url), "utf8");
+  // A column's implicit auto track grows to its widest unbreakable code (for example chargeback_not_configured).
+  assert.match(css, /\.breakdown-grid > div \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.notice > div \{[^}]*grid-template-columns: minmax\(0, 1fr\)[^}]*overflow-wrap: anywhere/);
 });

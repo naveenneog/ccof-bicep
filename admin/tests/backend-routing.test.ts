@@ -49,6 +49,7 @@ function setup() {
   const store = new Store();
   const changeLog = createMemoryChangeLog();
   const registry = createMemoryRegistryStore();
+  const env: Record<string, string> = {};
   let id = 0;
   const logs: Doc[] = [];
   const base = { authenticate: async (h: string | null) => ({ oid: "00000000-0000-4000-8000-0000000000e1", canWrite: h !== "reader" }),
@@ -58,8 +59,8 @@ function setup() {
     method, path, headers: headers(h), body: body === undefined ? null : JSON.stringify(body) }, { ...base, store, changeLog } as ApiDependencies);
   const v3 = (method: string, path: string, body?: unknown, h: Record<string, string> = {}) => handleV3Request({
     method, path: `/api/v3/${path}`, headers: headers(h), body: body === undefined ? null : JSON.stringify(body),
-  }, { ...base, projects: store, catalogStore: null, changeLog, registry, defaultCatalog: null, env: {}, sources: null, cache: new QueryCache(), operations: {} as never } as never);
-  return { store, changeLog, registry, v1, v3, logs };
+  }, { ...base, projects: store, catalogStore: null, changeLog, registry, defaultCatalog: null, env, sources: null, cache: new QueryCache(), operations: {} as never } as never);
+  return { store, changeLog, registry, v1, v3, logs, env };
 }
 const json = (r: { jsonBody?: unknown }) => r.jsonBody as Doc;
 
@@ -93,6 +94,12 @@ test("registering a backend: the circuit breaker is optional, writes need an edi
   const records = [...changeLog.records.values()].filter((r) => r.operation === "v3/backends");
   assert.equal(records.length, 3);
   assert.ok(records.some((r) => r.changes.some((c) => c.path === "circuitBreaker" && c.after === null)));
+  // Like project writes, surrounding whitespace from a proxy or hand-typed header is not a different version.
+  const padded = await v3("PUT", "backends/foundry-a", entry("acct-a"), { "if-match": ` ${String((json(updated).backend as Doc).etag)} ` });
+  assert.equal(padded.status, 200);
+  assert.equal((await v3("PUT", "backends/foundry-a", entry("acct-a", null), { "if-match": "  " })).status, 428);
+  assert.equal((await v3("PUT", "backends/foundry-a", entry("acct-a", null), { "if-match": etag })).status, 412);
+  assert.notEqual(registry.entries.get("foundry-a")!.doc.circuitBreaker, null);
 });
 
 test("enabling failover needs a primary with an enabled breaker; the registry then checks every fallback", async () => {
@@ -138,6 +145,19 @@ test("pending lists the pool plan; publication of the current revision activates
   assert.equal((await publish({ revision: 1, poolBackendId: "ccof-pool-other-r1" })).status, 422);
   assert.equal((await publish({ revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [] })).status, 422);
   assert.equal((await v3("POST", "routing/PROJECT02/publication", { revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [APIM] }, { authorization: "reader" })).status, 403);
+  // Same identifier rule as every other project route; a malformed escape is a 400, not a server error.
+  for (const id of ["bad%20id", "%E0", "-leading"]) {
+    const r = await v3("POST", `routing/${id}/publication`, { revision: 1, poolBackendId: plan.poolBackendId, verifiedTargets: [APIM] });
+    assert.equal(r.status, 400, id);
+    assert.equal(json(r).error, "invalid_project_id");
+  }
+  const live = (await store.read("PROJECT02"))!;
+  const retiredEtag = await store.replace({ ...live.doc, status: "retired", retiredAt: "2026-10-23T09:00:00Z" } as never, live.etag);
+  const retired = await publish({ revision: 1, poolBackendId: plan.poolBackendId });
+  assert.equal(retired.status, 409);
+  assert.equal(json(retired).error, "project_retired");
+  assert.equal(((await store.read("PROJECT02"))!.doc.failover as Doc).active, null);
+  await store.replace({ ...live.doc } as never, retiredEtag);
   const done = await publish({ revision: 1, poolBackendId: plan.poolBackendId });
   assert.equal(done.status, 200);
   assert.equal(json(done).state, "verified");
@@ -258,6 +278,24 @@ test("a backend edit that leaves the breaker unchanged queues no revision", asyn
   assert.deepEqual(await etags(), before);
   assert.deepEqual(json(await v3("GET", "routing/pending")).pending, []);
   assert.equal(requeues(changeLog).length, 0);
+});
+
+test("self-service URL changes queue a fresh immutable pool while flag-off behavior stays unchanged", async () => {
+  for (const enabled of [false, true]) {
+    const { env, v3, store, putBackend } = await verifiedPools();
+    env.ADMIN_ROUTING_PUBLISH_ENABLED = String(enabled);
+    const before = (await store.read("PROJECT02"))!.doc.failover as Doc;
+    const changed = await putBackend("foundry-b", entry("acct-b2", null));
+    assert.equal(changed.status, 200);
+    assert.deepEqual(json(changed).routing, { queued: enabled ? [{ projectId: "PROJECT02", revision: 2 }] : [], failed: [] });
+    const after = (await store.read("PROJECT02"))!.doc.failover as Doc;
+    assert.deepEqual(after.active, before.active, "the last verified pool must keep serving");
+    if (enabled) {
+      const pending = json(await v3("GET", "routing/pending")).pending as Doc[];
+      assert.equal(pending[0].revision, 2);
+      assert.equal((pending[0].members as Doc[])[1].url, "https://acct-b2.services.ai.azure.com/anthropic");
+    }
+  }
 });
 
 test("a breaker requeue re-reads a project changed concurrently and keeps that change", async () => {

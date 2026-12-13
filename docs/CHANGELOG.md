@@ -1,5 +1,361 @@
 # Change log
 
+## Unreleased - Production runbook
+
+- ci: `public-ci.yml` also runs `npm ci` in `admin/` before the typecheck. Root tests import `admin/src` (Apply
+  runtime) since cd8904a, and the root typecheck failed with `Cannot find module 'jose'` on every self-service commit.
+
+- docs: `docs/runbooks/PRODUCTION-DEPLOYMENT.md`, the step-by-step production checklist (pre-checks, configuration
+  review, runner and state, Stages 0-7, DR region B, Entra steps last, verification, stop points) built from the
+  InfySim rehearsal of 2026-12-13. Linked from the runbooks index.
+
+- fix(admin): the backend registry publication fence (lease documents and 409 `registry_publication_in_progress`)
+  now applies only with `ADMIN_ROUTING_PUBLISH_ENABLED=true`. Without it, registry saves behave as before the
+  self-service release. Found by the release review against main; test `admin/tests/registry-fence-gate.test.ts`.
+- fix(self-service): `Invoke-SelfServiceAcceptance.ps1 -Phase Apply` no longer stops before writing `summary.json`
+  when the Apply POST is refused (403/409/412/503); the log window falls back to the current time (`Get-SsLogWindow`).
+
+## Unreleased - InfySim production rehearsal fixes (2026-12-13)
+
+- fix(manual): `Invoke-SelfServiceAcceptance.ps1` read the admin host from the top level of
+  `az functionapp show`, which is empty for Flex Consumption apps, so it called `https:///api/v3/...` and
+  reported `console-v3/config=0`. It now reads `properties.defaultHostName` and falls back to the top level
+  (tested both shapes). The Azure CLI client (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) must be in
+  `admin.extraAllowedClientIds` (Stage 5) for the admin API checks; otherwise every call answers 403
+  `oauth_client_denied`. Upgrade impact: none (read-only manual check script).
+- docs(staged): the `Invoke-StagedPipeline.ps1` example no longer runs `pwsh -File … -Stages 0,1,2,3`.
+  Through `-File` the list arrives as one string. `0,1` binds as stage 1 alone, and `1,2` as 12, which is
+  refused. A test now refuses any documented `pwsh -File` with a comma list. Upgrade impact: none (documentation).
+- fix(staged): with `sharedResourceGroup: true`, Stage 0 no longer warns that "Stage 1 refuses a non-empty
+  RG". It says Stage 1 runs a guarded what-if instead. Without `sharedResourceGroup` the warning text is
+  unchanged (tested). Upgrade impact: none (message text only, no Azure call changed).
+- fix(staged): `Invoke-EntraFinalize.ps1 -Validate` now checks the admin SPA redirects
+  (`/api/console` and `/api/console-v3`) for region A and every DR host. Before, a missing region B
+  redirect passed validation. Upgrade impact: read-only Graph only; `-Validate` can now report
+  MISSING redirects (exit 1) that were previously unchecked.
+- fix(cicd): the GitHub and Azure DevOps templates run `npm ci --ignore-scripts` (and set up Node) before
+  Stages 4-5, Stages 6-7 and the DR phases. On a clean runner `npx tsc` downloaded the unrelated `tsc`
+  package and Stage 5 failed with `build_failed`. Post-grant validation now pulls the DR state and passes
+  `-StandbyStateDirectory`, so region B's sync grant and redirects are validated. Upgrade impact: none on
+  deployed resources (pipeline steps only); validation with a DR configuration checks region B too.
+- docs(cicd): the APIM backend `Tls13` key is accepted on StandardV2 and reads back `True`; `scmMinTlsVersion`
+  stays 1.2 with `minTlsVersion: '1.3'`.
+- fix(staged,dr): on a fresh install Stage 5 (and DR Config) ran `syncfunctiontriggers` before any code was
+  published; the empty Flex host answers "InternalServerError from host runtime" and the stage failed. When
+  no code has been deployed yet (no Stage 7 record, no DR Code phase) that one error is now recorded as
+  `verify.triggerSyncDeferred` with a warning; the code deployment syncs the triggers. Any other error, and
+  every run after code exists, behaves as before (tested). Upgrade impact: none for deployed environments
+  (Stage 7 already recorded, so the default path is unchanged).
+- fix(cicd): the DR job called `Invoke-DrPrerequisites.ps1` without its mandatory `-Phase` and
+  `-EvidenceDirectory`, so the DR job could not start in CI. It now runs Discover, Bootstrap (`-Apply` with
+  apply) and, after an applied Bootstrap, Verify. A DR preview stops at the first phase not yet applied
+  instead of failing with `phase_order`. Upgrade impact: pipeline steps only.
+- fix(staged): `-SyncOnly push|pull` now moves `standby.state.json` (the DR phase records). Before, a DR rerun
+  from another runner lost them and had to start again from Data. Upgrade impact: one more blob in the `/dr`
+  prefix; pulling a prefix without it changes nothing.
+- fix(cicd): the GitHub `dr-standby` job never set `AZURE_CONFIG_DIR`, which the DR scripts require outside
+  Cloud Shell, so every DR phase exited 2. It now sets it to `$RUNNER_TEMP/azure-dr` before `azure/login`
+  (Azure DevOps `AzureCLI@2` already sets it). Upgrade impact: GitHub DR job only.
+- fix(staged): `-SyncOnly pull` stopped at a missing `state.json`. Region B has none before its Shells phase,
+  so the saved Data preview (`cosmos-throughput-preview.json`) and the Data record never came back, and a
+  template apply run always failed Data with `cosmos_preview_required`. `-SyncOnly` now pulls every file that
+  exists (`Sync-StgPipelineState -AllFiles`). The stage path keeps the early stop (tested). Upgrade impact:
+  `-SyncOnly pull` with no `state.json` makes a few more read-only `blob exists` calls; with a `state.json`
+  it is identical.
+- fix(cicd): the DR job never passed `-ApprovePublicApimBootstrap`, `-ApprovePublicFunctionAccess` or
+  `-ApprovePrivateNetworkChanges`, so Shells and Network always stopped in CI. Approvals now come from an
+  optional variable (GitHub `CCOF_DR_APPROVALS`, Azure DevOps `ccofDrApprovals`), set after security and
+  network sign-off; unknown names are refused. Upgrade impact: none. When the variable is unset, these phases stop
+  and ask for approval as before.
+
+
+## Unreleased - One-command code update (feat/single-update)
+
+- feat(update): `infra/update/Build-CcofRelease.ps1` builds every app package (resolver, sync, reconciler with
+  the configuration's rate card, admin) from the current commit into `.ccof-releases/<version>/` with
+  `manifest.json` (commit, Node version, SHA-256 and size per zip). It refuses a dirty tree and never deploys.
+- feat(update): `infra/update/Update-Ccof.ps1` deploys a release to every Function App in the stage state and
+  the DR state. It is preview by default. Per app it runs OneDeploy, trigger sync and a readback (deployment
+  record, host Running, functions listed). It proves app settings unchanged (hash comparison; values never
+  printed) and region B timer fences kept.
+  - `-Access Public` deploys directly. `-Access Private` deploys through the private endpoint from inside the VNet.
+  - `-TemporaryPublicAccess` is an opt-in fallback: caller IP only, exact original restored in `finally` and
+    read back, exit 3 on mismatch.
+  - `-Rollback` redeploys the previous release from `history.json`.
+  - All apps are checked before the first change.
+  - See [UPDATE.md](runbooks/UPDATE.md) and [ADR 0043](adr/0043-one-command-code-update.md).
+- feat(cicd): opt-in `update_only` (GitHub Actions) and `updateOnly` (Azure DevOps) runs: build, preview, then
+  apply after the `<env>-gate-update` or `ccof-<env>-update` approval. Default runs are unchanged
+  (compile-time insertion in Azure DevOps; GitHub skips the stage jobs only when `update_only` is set).
+- docs: older multi-step update pages are marked superseded and link to UPDATE.md; nothing was deleted.
+- test: `tests/Test-CcofUpdate.ps1` (offline, stubbed az) covers discovery, preview without mutation, restore
+  in `finally` after a failed deploy, rollback and dirty-tree refusal. `tests/Test-CicdTemplates.ps1` now also
+  asserts the default runs are unchanged and the update is gated.
+
+
+## Unreleased - Admin console QA fixes
+
+- fix(admin): configuration history "Preview changes" and "Restore" returned 400
+  `invalid_version_id` for every version, because the console percent-encodes `config:<hash>` and the
+  API did not decode the path segment. The API now decodes it; a malformed escape still returns 400.
+- fix(admin): a malformed escape in the console URL hash (for example `#/projects/%E0%A4%A`) left a
+  blank page. The router now shows the "page not found" state.
+- fix(staged): Stage 5 removed hand-added `ADMIN_GRAPH_ENABLED` and `ADMIN_USER_NAMES_ENABLED`
+  because it replaces all admin app settings. New optional booleans `admin.graphEnabled` and
+  `admin.userNamesEnabled` emit them; strings are refused before any deployment. No new permission
+  is requested; Graph consent stays manual.
+- fix(staged): Stage 5 likewise removed hand-added `ADMIN_RETAIL_PRICES_ENABLED`, `ADMIN_COST_SCOPE`
+  and `ADMIN_HEALTH_TARGETS`. New optional `admin.retailPrices` (boolean), `admin.costScope`
+  (subscription/RG ID) and `admin.healthTargets` (array of `{ name, url, keySetting? }`, using the
+  server's https/Azure-host/30-target rules) emit them. Malformed values are refused before any
+  deployment. Unset, false or empty values emit nothing, so the output is unchanged.
+- feat(staged): the preview of any stage that deploys `sites/config/appsettings` (Stage 5) reads the
+  live app settings and warns `appsettings_would_be_removed`, listing the names of live settings that
+  `-Apply` would remove (values are never printed). If an app cannot be read, it warns
+  `appsettings_preview_unavailable`. The check is read-only and `-Apply` is unchanged.
+- fix(admin): the configuration history "Source version" column was always empty, because stored
+  versions do not record a source ETag. The column is now hidden unless a row has one.
+- fix(admin): a 412 conflict in the settings review dialog had no way forward. A "Reload latest
+  version" button now discards the draft and refetches the project.
+- fix(admin): at narrow widths (390px) the active project tab could sit outside the scrolled tab strip.
+  The strip now scrolls it into view (horizontally only).
+- fix(admin): on an empty overview, long breakdown and notice text overflowed their cards.
+- fix(admin): backend `PUT /api/v3/backends/{id}` compared an untrimmed `If-Match`, so a padded valid
+  ETag returned 412. The header is now trimmed like the project routes; a blank one returns 428.
+- fix(admin): `POST /api/v3/routing/{id}/publication` accepted any project ID and retired projects.
+  It now returns 400 `invalid_project_id` (same identifier rule as elsewhere, safe decoding) and
+  409 `project_retired`, without writing.
+
+### Upgrade impact
+
+- All new Stage 5 keys are opt-in. With them unset, the parameters and Bicep output are identical
+  (tested). Setting any of them changes the Stage 5 hash, so Stage 5 reruns.
+- The preview warning only adds read-only `appsettings list` calls during preview. Apply, state,
+  evidence files and app settings are unchanged.
+- API (additive refusals only): backend PUT with a blank `If-Match` returns 428 instead of 412.
+  Publication of a retired project returns 409, and a malformed ID returns 400 instead of 404/500.
+  `infra/dr/Publish-ProjectRouting.ps1` lists active projects only, so it is unaffected.
+- The UI changes are presentation only; no API, Cosmos schema or setting names change.
+## Unreleased - Guided Foundry onboarding in the admin console
+
+- feat(admin-ui): the Backends > Onboard Foundry account page is now a guided stepper (Before you start,
+  Account details, Check, Onboard, Use it). Every failed check and every error code shows who must fix it,
+  the fix, and copyable `az` commands (Azure RBAC only; no Entra or Graph permission). A 503
+  `onboarding_misconfigured` now shows a setup guide naming the missing setting. API, settings, roles and
+  defaults are unchanged; with `admin.backendOnboarding` off the button stays hidden.
+- feat(admin-ui): APIM write fixes recommend the Stage 3-managed CCOF admin routing publisher role (rerun
+  Stage 3 first, `az` lookup-and-assign as fallback). CCOF APIM Backend Writer is shown only as a collapsed
+  legacy alternative.
+- docs: [runbooks/FOUNDRY-ONBOARDING.md](runbooks/FOUNDRY-ONBOARDING.md) matches the in-console guide.
+
+## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
+
+- feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run
+  Stages 0-7 and DR. Stage 0 skips `/me` and the group reads. Stage 4 records the existing IDs with
+  `verification: deferred`. Stage 5 workbook and Stage 7 (sync timer, no delegated snapshot) need no
+  Graph call, and DR admin redirects are handed over. The configuration is refused without existing
+  application IDs, with `sync.mode: delegated-snapshot`, with group members, or with `@me` editors.
+- feat(staged): `infra/staged/Invoke-EntraFinalize.ps1` writes the exact Entra admin commands from the
+  recorded state (Markdown and JSON). These cover enterprise applications, assignment required, admin
+  roles, sync Graph application permissions (including region B), admin redirects and groups. With
+  `-Validate` it checks them through read-only Graph and writes `entra-finalize.json`. See
+  [CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md).
+- feat(staged): `infra/staged/Invoke-StagedPipeline.ps1` runs the pending stages in order and skips
+  each stage whose record is still valid (same configuration and dependency hashes). It pushes
+  `state.json` to a blob container (`-StateUrl`, Entra ID auth) after every stage, including a failed
+  one, so the next pipeline run resumes where the last one stopped. A changed stage reruns along with
+  its dependents.
+- feat(staged): TLS 1.3 for production, set in configuration (defaults unchanged). stage1.minTlsVersion: '1.3'
+  sets siteConfig.minTlsVersion on every Function App, in region A and in DR region B.
+  stage1.apimBackendTls13: true sets the APIM gateway custom property
+  Microsoft.WindowsAzure.ApiManagement.Gateway.Security.Backend.Protocols.Tls13. That key is not
+  in the 2024-05-01 REST reference, so treat it as unverified. Client-side TLS 1.3 is already on for every
+  APIM tier and for Front Door. Front Door's minimum TLS policy applies only to custom domains, which the
+  DR profile does not use. Stage 1 is create-only, so set these before the first deployment.
+- feat(cicd): .github/workflows/deploy.yml (OIDC with environments as approval gates) and
+  pipelines/azure-pipelines.yml (workload identity federation with ManualValidation@1) run Stages
+  0-7 and DR region B. Every job resumes from the blob state. They end with the manual Entra steps
+  artifact and a post-grant validation job. Private endpoints need a self-hosted runner or agent
+  inside the VNet. Invoke-StagedPipeline.ps1 -SyncOnly pull|push moves the DR standby state as well.
+- fix(staged): `Invoke-EntraFinalize.ps1 -Validate` looks up service principals with `$filter=appId eq '<id>'`. The `servicePrincipals(appId='<id>')` form was refused by the Azure CLI argument guard, which rejects parentheses, so every enterprise application showed as missing. Found in the infysim lab.
+
+## Unreleased - Stage 3 routing grant readback
+
+- test(self-service): `scripts/manual/Invoke-SelfServiceAcceptance.ps1` collects the two-region
+  acceptance facts (workers, admin flags, routing grants, capabilities, and with `-Phase Apply` one
+  Apply job, its replay, the standby read and the worker run lines); `SelfServiceAcceptance.psm1`
+  returns the verdicts. `tests/Test-SelfServiceAcceptance.ps1` breaks each check once and expects only
+  that check to fail. Runbook: ADMIN-SELF-SERVICE.md, "Two-region acceptance (SS-03)".
+
+- fix(admin-ui): the Onboard Foundry account form lists the allowed accounts by name as buttons that fill
+  the resource ID, and discovery scopes by resource group or subscription. It no longer prints every
+  `ADMIN_RESOURCE_IDS` entry (APIM and Function App IDs included) as one unwrapped line over the next field.
+
+- fix(staged): `admin-routing-grant.bicep` now outputs the subscription-scoped role definition ID
+  (`/subscriptions/<id>/providers/Microsoft.Authorization/roleDefinitions/<guid>`), which is the form ARM
+  returns for role assignments. The resource-group form from `role.id` made the Stage 3 `-Apply` readback
+  fail with `expected one optional admin routing grant ... found 0` although the grant existed
+  (Infosys STG, 2026-12-11). The assignment itself is unchanged.
+
+## Unreleased - Positive Apply verified live (single region); Stage 5 syncs worker triggers
+
+- fix(staged): Stage 5 `-Apply` now posts `syncfunctiontriggers` for the reconciler and the sync app before
+  its settings read-back, and records `verify.triggerSync`. The `applyControl` timer is registered only when
+  `CCOF_APPLY_WORKER_ENABLED=true`, and Flex Consumption had not scheduled it on the Contoso reconciler, so
+  Apply stayed `worker_fence_unverified`.
+- Live (Contoso lab cnov25, 2026-11-21): Apply job `8ffa6bd4...` succeeded with real `runSync` (run
+  `3c59c393-c1b8-4249-882c-46ac48427b7b`) and `runReconciler` (run `44198891-7b59-4590-a61b-91fbdcdd1756`)
+  receipts from the `applyControl` functions. Code was deployed through a private runner VM with
+  Update-AdminFromVm. The two-region positive Apply is not yet run (SS-03).
+
+## Unreleased - Apply now works on a single-region deployment
+
+- fix(apply): the worker heartbeat, the active-pair proof and the admin capability refused fewer than two
+  worker pairs, although Stage 5 accepts one. A single-region deployment with `admin.applyNow:true` therefore
+  never wrote a heartbeat and reported `worker_targets_invalid` permanently. One approved pair is now accepted;
+  the ADR 0041 rule is unchanged (exactly one enabled pair, every other pair fenced). See
+  [ADR 0042](adr/0042-apply-single-region-worker-pair.md).
+
+## Unreleased - Worker upgrade and Apply negative verified live
+
+- The worker ZIPs rebuilt on the updater VM at `3b45d66` (SS-13 fix) upgraded all four lab workers through
+  the private runner. Each host started, and the readback reported the expected package SHA-256 (Sync
+  `e4fb18c2...`, Reconciler `5fcd37a3...`). The six-app preservation audit passed afterwards. SS-13 resolved.
+- Apply negative: with `ADMIN_APPLY_ENABLED=true` and `ADMIN_WORKER_RESOURCE_IDS` on admin A and no enrolled
+  workers, Apply reported `unavailable` / `worker_fence_unverified`; an Apply POST returned 409
+  `feature_unavailable` and created no job; routing and history stayed available. The settings were then removed
+  and read back equal to the pre-test collection.
+
+## Unreleased - Packaging: worker ZIPs no longer depend on the build machine's umask
+
+- fix(packaging): `New-CoreZip` writes every ZIP entry with mode 0644 and includes dot files
+  (`node_modules/.bin`, `node_modules/.package-lock.json`). A worker ZIP built on Linux under
+  `umask 077` had 0600 entries and no dot files, and the Flex host recycled after deployment
+  (SS-13). Packages built on Windows and Linux now have the same file list and modes.
+
+## Unreleased - Private runner: worker upgrades no longer roll back on the CLI start-up health message
+
+- fix(runner): on Flex with managed-identity AzureWebJobsStorage, `config-zip` can report
+  `Deployment was successful but the app appears to be unhealthy` or `Failed to fetch host key to
+  check for function app status` after a successful deployment and exit non-zero (azure-cli
+  `check_flex_app_after_deployment`; azure-functions-host #11782, #11636). For Sync and Reconciler
+  packages, `admin-update.sh` now records the message and decides by the polled readback (functions,
+  host, guard), which still rolls back on a real failure. Admin packages are unchanged. Resolves SS-08.
+## Unreleased - Routing permission isolation verified live
+
+- Removing the CCOF APIM Backend Writer assignment from admin A's identity on the standby APIM moved
+  `publish-routing` to `permission_required` after about 2.5 minutes. The capability named
+  `backends/read` and `backends/write` on that APIM. A publish POST returned 403
+  `feature_unavailable`. Project, registry and history reads still returned 200, and Apply kept its
+  existing state. Restoring the same assignment made routing available again after about
+  1.5 minutes.
+- Lab acceptance script defect: the post-run clean-up deleted the active pool and its members,
+  which `failover.active` still referenced (state `disabled_with_pool`). The six backends were
+  recreated from the run evidence. The clean-up now keeps the pool named by `failover.active` and
+  its members. This affected only the session acceptance script, not product code.
+- SS-12 review: Coder, QA and Security PASS (`aa0036d..0330179`).
+
+## Unreleased - Routing publication verifies ARM read-back of unset properties
+
+- The first live `publish-routing` job failed `verification/routing_readback_mismatch` after creating
+  the member and pool backends in the first APIM. ARM GET returns unset backend properties as
+  `null`: `title` on every backend, `protocol` and `url` on a pool. The read-back comparison only
+  ignored `null` on `credentials`, `resourceId` and `circuitBreaker`. It now ignores a `null`
+  property on any key; a `null` where a value is expected (for example `protocol`) still fails.
+  New test in `admin/tests/self-service-routing.test.ts` failed before the change (SS-12).
+- The lab WAF override from SS-11 took about 16 minutes to take effect after the PUT returned
+  Succeeded.
+
+## Unreleased - Front Door WAF lets the console register a backend
+
+- Live routing acceptance found that registering a fallback backend returns Front Door's HTML 403.
+  WAF logs show DRS 2.1 rule 931130 (remote file inclusion, off-domain link) matching JSON field
+  `url` with score 5, which reaches the blocking threshold in Prevention mode, for scripts and
+  browsers alike. `infra/dr/frontdoor.bicep` now overrides only rule 931130 to skip only the JSON
+  body field `url`; every other rule still inspects it. Because the policy covers the whole
+  endpoint, a gateway request body key named `url` is also exempt from 931130 only.
+  `tests/Test-DrStandby.ps1` fails without the override and passes with it (122/122).
+- SS-09 is confirmed fixed live: both lab admins run `0cc43c3` and report `publish-routing` and
+  `history` available.
+
+## Unreleased - Cosmos operation storage and live lab acceptance
+
+- Corrected the job-store assumption that missing Cosmos point reads throw. The installed SDK
+  returns a 404 response with no resource; both the initial probe and first project/registry lease
+  now reach their existing create-on-miss branches. A faithful SDK fixture reproduces both failures;
+  23 focused checks, 260 admin tests, admin typecheck and a valid guard mutation pass.
+  Conflicting probe records, denied permissions and conditional lease writes retain their behavior.
+  Five scoped council verdicts pass, including independent Security with no vulnerabilities.
+  Full diagnostic tests pass in 932.6s, but packet gates 7 and 8 exceed the unchanged 900s
+  test limit; typecheck/build pass. The correction remains uncommitted and undeployed.
+  Runtime investigation is SS-10; no test, command or timeout is weakened.
+- `npm test` runs the PowerShell suites in parallel, each with its own TEMP, printing output per
+  suite in name order and failing when any suite fails (SS-10). The full packet gate passes in 273s
+  instead of timing out at 900s; `tests/Test-RunTestsRunner.ps1` covers parallelism, isolation,
+  order and failure exit codes, and catches both mutations tried.
+- Both lab admins were privately upgraded at `e39482c`, with guard equality and retained ZIPs.
+  Routing/history opt-in preserves all other settings. Live history capture, preview and restore,
+  authentication/ETag/input negatives and existing-project/inference baselines pass.
+  Routing acceptance remains failed pending a real retry after the storage correction.
+- First standby sync upgrade fails platform health and automatically rolls back to its exact
+  approved previous package; other workers remain untouched. Host telemetry identifies
+  `AzureWebJobsStorage` client creation as the unhealthy component, with code indexed successfully.
+  Matching storage identities/Blob Data Owner and current VM-origin private DNS/HTTPS checks do
+  not recover the original host client-construction exception or establish a fix.
+  The updater VM is restored to deallocated and read back. No Entra, authentication, public-access or writer-fence change;
+  no new optional APIM/Cosmos grant. Customer rollout and CI/CD remain deferred.
+
+## Unreleased - Private updater authentication guard read
+
+- Corrected `authsettingsV2/list` from POST to the documented GET. A live read-only probe
+  under the updater identity confirms the method mismatch; the safe upgrade stopped before
+  build/deployment and no permissions were added. The offline stub now rejects POST and a
+  method-specific assertion covers the read; 85 updater checks pass after the reproduced RED.
+  Settings/auth/access hashing and fail-closed behavior are retained. The next full gate and
+  private upgrade retry passed at `e39482c`: full gate exits 0, A admin guardReadback true,
+  both existing project reads retain HTTP 200/original ETags, optional capabilities disabled.
+  B admin also passes; worker deployment and complete opted-in acceptance remain pending as described
+  above. Upgrade examples use absolute evidence paths.
+
+## Unreleased - admin updater content-addressed rollback
+
+- `Update-AdminFromVm.ps1 -PreviousSource Recovered`: safe upgrade and rollback can use the platform-active
+  archive identified only by SHA-256 when its source commit is unknown; commit labels are refused (SS-06).
+
+## Implemented, not released - Admin self-service operations (ADR 0041)
+
+- Added independently optional console routing publication, guarded Apply now and immutable
+  configuration history/preview/restore. Capability-local denials identify the required action
+  and scope; missing optional access does not bypass mandatory authentication or audit.
+- Routing verifies every approved gateway before ETag-guarded activation. Apply uses durable
+  Cosmos requests and correlated worker receipts without enabling standby timers; transient
+  receipt reads retry without redispatching completed sync. Restore validates current state
+  without rewinding identity, retirement, spend, counters or audit.
+- Added default-off staged/DR settings and scoped optional grants. Extended the existing private
+  updater to explicit admin/sync/reconciler targets, approved immutable sources and verified
+  retained-artifact rollback, without writing existing app settings or public-access controls.
+  No new Entra app roles or Graph writes are required; existing sync Graph reads remain separate.
+- Five-role council passes or passes with notes; admin 259, root Apply 20 and 12 synthetic-API
+  browser scenarios pass. Diagram drift is fixed and recovered active ZIPs supply exact-byte
+  rollback without claiming source provenance. Full diagnostic output identifies the fourth
+  gate's deterministic failure: an offline Apply test imports the SDK-wired adapter. Extracted
+  its controller into an SDK-free module without weakening the live-Azure detector; 37 focused
+  checks, mutation control, typecheck/build and scoped reviews pass. The diagnostic updater
+  suite passes 84 checks. The full packet gate at `474ec8a` exits 0 (23 pass, 1 skip, 2 warn);
+  `npm test` passes in 884.3 seconds, typecheck/build pass. Positive Graph
+  Apply acceptance also lacks the lab's existing Graph read grants. Lab admin deployment and focused
+  history acceptance are recorded above; no customer rollout. CI/CD work is deferred.
+  See STATUS and UNKNOWNS SS-03 to SS-09.
+
+## 2026-11-19 - Make diagram export hashes platform-stable
+
+- Windows text-mode writes produced CRLF in generated exports while checked-in assets used LF,
+  causing raw SHA-256 manifest drift with no change to the diagram content. Both generators now
+  write LF; `.gitattributes` preserves LF checkouts, and the asset test guards against CRLF.
+- Both documented `--png` generators, `python tests/test_architecture_assets.py` and
+  `git diff --check` pass. The full packet gate at `474ec8a` exits 0 after the separate offline
+  Apply SDK-boundary correction described above. Diagram fix merged as `2941fc4`.
+
 ## 2026-11-08 - Admin console onboards a Foundry account (ADR 0040)
 
 - Backends > **Onboard Foundry account** (off by default, `admin.backendOnboarding`) checks an existing

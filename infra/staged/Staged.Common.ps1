@@ -164,6 +164,10 @@ function Read-StgConfig {
         }
     }
     if ($c.entra -is [Collections.IDictionary] -and $c.entra.Contains('manualVerification')) { foreach ($m in @(Get-StgManualEntraProblems $c)) { $problems.Add($m) } }
+    if ($c.entra -is [Collections.IDictionary] -and $c.entra.Contains('deferGrants')) {
+        if ($c.entra.deferGrants -isnot [bool]) { $problems.Add('entra.deferGrants must be true or false') }
+        elseif ($c.entra.deferGrants) { foreach ($m in @(Get-StgDeferredEntraProblems $c)) { $problems.Add($m) } }
+    }
     foreach ($n in @($entraNames | Where-Object { $_ })) { if ($n -notmatch '^[A-Za-z0-9 ._-]{1,120}$') { $problems.Add("Entra display name '$n' may hold only letters, digits, space . _ -") } }
     $fd = $c.stage1.foundry
     if ($fd -and $fd.create) {
@@ -190,6 +194,7 @@ function Read-StgConfig {
     }
     if ($c.sharedResourceGroup -and $c.sharedResourceGroup -isnot [bool]) { $problems.Add('sharedResourceGroup must be true or false') }
     foreach ($p in @(Get-StgClientAliasProblems $c)) { $problems.Add($p) }
+    try { $null = Get-StgAdminSelfService $c } catch { $problems.Add("$($_.Exception.Message)") }
     if ($c.stage1 -is [Collections.IDictionary] -and $c.stage1.Contains('apimZoneRedundant')) {
         # Standard v2 / Premium v2 only, chosen at creation; one unit is allowed but two are recommended (docs/UNKNOWNS.md APIM-ZR-01, APIM-ZR-03).
         $zoneRedundant = $c.stage1.apimZoneRedundant
@@ -201,6 +206,9 @@ function Read-StgConfig {
             Write-Warning "stage1.apimZoneRedundant with stage1.apimUnits $apimUnits is allowed; Microsoft recommends at least two units so a zone outage does not reduce gateway capacity (https://learn.microsoft.com/azure/reliability/reliability-api-management)."
         }
     }
+    # Optional PROD hardening (docs/CICD-ENTRA-LAST.md): absent keys keep the defaults and the Stage 1 hash.
+    if ($c.stage1 -is [Collections.IDictionary] -and $c.stage1.Contains('minTlsVersion') -and $c.stage1.minTlsVersion -cnotin @('1.2', '1.3')) { $problems.Add("stage1.minTlsVersion must be '1.2' or '1.3'") }
+    if ($c.stage1 -is [Collections.IDictionary] -and $c.stage1.Contains('apimBackendTls13') -and $c.stage1.apimBackendTls13 -isnot [bool]) { $problems.Add('stage1.apimBackendTls13 must be true or false') }
     # Opt-in changes to a customer's existing APIM (apim.existing): Stage 5 gateway diagnostics, Stage 6 outbound VNet integration.
     $apimExisting = $c.apim.existing
     if ($apimExisting -is [Collections.IDictionary]) {
@@ -284,6 +292,105 @@ function Test-StgAdminBackendOnboarding {
     param($Cfg)
     return ($Cfg.admin -is [Collections.IDictionary] -and $Cfg.admin.Contains('backendOnboarding') -and $Cfg.admin.backendOnboarding -is [bool] -and $Cfg.admin.backendOnboarding)
 }
+function Get-StgAdminDirectory {
+    # Graph-backed console features whose app settings Stage 5 must write itself: its appsettings resource
+    # replaces the whole set, so hand-added ADMIN_GRAPH_ENABLED / ADMIN_USER_NAMES_ENABLED would be removed.
+    # The Graph permissions and consent stay a separate, manual tenant-admin step (Staged.Entra.ps1).
+    param($Cfg)
+    $result = @{}
+    if ($Cfg.admin -isnot [Collections.IDictionary]) { return $result }
+    foreach ($key in 'graphEnabled', 'userNamesEnabled') {
+        if ($Cfg.admin.Contains($key)) {
+            if ($Cfg.admin[$key] -isnot [bool]) { throw "stage5_admin_directory_invalid: admin.$key must be true or false." }
+            if ($Cfg.admin[$key]) { $result[$key] = $true }
+        }
+    }
+    return $result
+}
+function Get-StgAdminIntegrations {
+    # Optional V2 integrations (docs/ADMIN-V2.md). Stage 5 replaces every admin app setting, so they come from the
+    # staged config; unset/false/empty emits nothing (today's output). Roles for costScope stay a separate approval.
+    param($Cfg)
+    $result = @{}
+    if ($Cfg.admin -isnot [Collections.IDictionary]) { return $result }
+    $a = $Cfg.admin
+    if ($a.Contains('retailPrices')) {
+        if ($a.retailPrices -isnot [bool]) { throw 'stage5_admin_integrations_invalid: admin.retailPrices must be true or false.' }
+        if ($a.retailPrices) { $result.retailPrices = $true }
+    }
+    if ($a.Contains('costScope') -and $null -ne $a.costScope -and "$($a.costScope)" -ne '') {
+        if ($a.costScope -isnot [string] -or $a.costScope -notmatch '^/subscriptions/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}(?:/resourceGroups/[^/\s]+)?$') {
+            throw 'stage5_admin_integrations_invalid: admin.costScope must be a subscription or resource group ID.'
+        }
+        $result.costScope = $a.costScope
+    }
+    if ($a.Contains('healthTargets') -and $null -ne $a.healthTargets) {
+        $targets = $a.healthTargets
+        if ($targets -is [string] -or $targets -is [Collections.IDictionary] -or $targets -isnot [Collections.IEnumerable]) {
+            throw 'stage5_admin_integrations_invalid: admin.healthTargets must be an array of {name, url, keySetting?}.'
+        }
+        $targets = @($targets)
+        if ($targets.Count -gt 30) { throw 'stage5_admin_integrations_invalid: admin.healthTargets allows at most 30 targets.' }
+        foreach ($t in $targets) {
+            # Same rule as the admin probe (admin/src/operations.ts): HTTPS to an Azure endpoint, no credentials in the URL.
+            $ok = $t -is [Collections.IDictionary] -and @($t.Keys | Where-Object { $_ -notin 'name', 'url', 'keySetting' }).Count -eq 0 -and
+                $t.name -is [string] -and $t.name.Trim().Length -and $t.url -is [string] -and
+                $t.url -cmatch '^https://[a-z0-9.-]+\.(azurewebsites\.net|azure-api\.net|services\.ai\.azure\.com|cognitiveservices\.azure\.com)(:443)?(/[^?#\s]*)?$' -and
+                (-not $t.Contains('keySetting') -or ($t.keySetting -is [string] -and $t.keySetting -cmatch '^ADMIN_PROBE_KEY_[A-Z0-9_]+$'))
+            if (-not $ok) { throw 'stage5_admin_integrations_invalid: admin.healthTargets entries need name, an https Azure endpoint url and an optional ADMIN_PROBE_KEY_* keySetting.' }
+        }
+        if ($targets.Count) { $result.healthTargets = $targets }
+    }
+    return $result
+}
+function Get-StgAdminSelfService {
+    param([Collections.IDictionary]$Cfg)
+    $result = @{}
+    if (-not $Cfg.Contains('admin') -or $null -eq $Cfg['admin']) { return $result }
+    $admin = $Cfg['admin']
+    if ($admin -isnot [Collections.IDictionary]) { throw 'admin must be an object.' }
+    foreach ($key in 'routingPublish', 'applyNow', 'configurationHistory') {
+        if ($admin.Contains($key)) {
+            if ($admin[$key] -isnot [bool]) { throw "admin.$key must be true or false." }
+            if ($admin[$key]) { $result[$key] = $true }
+        }
+    }
+    $guid = '[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}'
+    if ($result.Contains('routingPublish')) {
+        $ids = @($admin['gatewayResourceIds'])
+        if (-not $ids.Count -or @($ids | Where-Object { $_ -isnot [string] -or $_ -notmatch "^/subscriptions/$guid/resourceGroups/[^/\s]+/providers/Microsoft\.ApiManagement/service/[^/\s]+$" }).Count -or
+            @($ids | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique).Count -ne $ids.Count) {
+            throw 'admin.gatewayResourceIds must contain unique full approved APIM resource IDs when admin.routingPublish is true.'
+        }
+    }
+    if ($admin.Contains('workerResourceIds')) {
+        $pairs = $admin['workerResourceIds']
+        if ($pairs -isnot [Collections.IList] -or $pairs.Count -lt 1 -or $pairs.Count -gt 2) {
+            throw 'admin.workerResourceIds must be an array of approved A/B worker pairs.'
+        }
+        $regions = @(); $ids = @()
+        foreach ($pair in $pairs) {
+            if ($pair -isnot [Collections.IDictionary] -or $pair.Count -ne 3 -or $pair['region'] -cnotin 'A', 'B') {
+                throw 'admin.workerResourceIds entries contain only region (A or B), syncResourceId and reconcilerResourceId.'
+            }
+            $regions += $pair['region']
+            foreach ($key in 'syncResourceId', 'reconcilerResourceId') {
+                $id = $pair[$key]
+                if ($id -isnot [string] -or $id -notmatch "^/subscriptions/$guid/resourceGroups/[^/\s]+/providers/Microsoft\.Web/sites/[^/\s]+$") {
+                    throw "admin.workerResourceIds.$key must be a full approved Function App resource ID."
+                }
+                $ids += $id
+            }
+        }
+        if (@($regions | Select-Object -Unique).Count -ne $regions.Count -or @($ids | ForEach-Object { $_.ToLowerInvariant() } | Select-Object -Unique).Count -ne $ids.Count) {
+            throw 'admin.workerResourceIds must not repeat regions or worker resource IDs.'
+        }
+        if ($result.Contains('applyNow')) { $result.workerResourceIds = @($pairs) }
+    } elseif ($result.Contains('applyNow')) {
+        throw 'admin.workerResourceIds is required when admin.applyNow is true.'
+    }
+    return $result
+}
 function Get-StgStageInput {
     param($Cfg, [int]$Number)
     $input = [ordered]@{ tenantId = $Cfg.tenantId; subscriptionId = $Cfg.subscriptionId; resourceGroup = $Cfg.resourceGroup }
@@ -305,6 +412,11 @@ function Get-StgStageInput {
     }
     # Same for opted-in admin backend onboarding (ADR 0040) in the Stage 3 hash.
     if ($Number -eq 3 -and (Test-StgAdminBackendOnboarding $Cfg)) { $input.adminBackendOnboarding = $true }
+    if ($Number -eq 3) {
+        $optionalAdmin = Get-StgAdminSelfService $Cfg
+        if ($optionalAdmin.Contains('routingPublish')) { $input.adminGatewayResourceIds = @($Cfg.admin.gatewayResourceIds) }
+        if ($optionalAdmin.Contains('applyNow')) { $input.adminApplyNow = $true }
+    }
     $canonical = ConvertTo-StgCanonical $input | ConvertTo-Json -Depth 100 -Compress
     return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($canonical))).ToLowerInvariant()
 }
@@ -532,6 +644,29 @@ function Write-StgParameters {
     return $file
 }
 
+function Write-StgAppSettingRemovals {
+    <# Preview only, read-only: a sites/config appsettings resource replaces the whole set, so warn (names only)
+       about live settings that the template does not emit and an apply would remove. #>
+    param($Changes)
+    foreach ($c in @($Changes)) {
+        if ([string]$c.changeType -ceq 'Create' -or $null -eq $c.after -or $null -eq $c.after.properties) { continue }
+        if ([string]$c.resourceId -notmatch '^/subscriptions/([^/]+)/resourceGroups/([^/]+)/providers/Microsoft\.Web/sites/([^/]+)/config/appsettings$') { continue }
+        $sub, $rg, $app = $Matches[1], $Matches[2], $Matches[3]
+        $planned = $c.after.properties
+        $plannedNames = @(if ($planned -is [Collections.IDictionary]) { $planned.Keys } else { $planned.PSObject.Properties.Name })
+        try {
+            $live = @(Invoke-StgAzJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $sub, '--resource-group', $rg, '--name', $app) | ForEach-Object { [string]$_.name })
+        } catch {
+            Write-Warning "appsettings_preview_unavailable: could not read the live settings of $app; compare them by hand before -Apply."
+            continue
+        }
+        $removed = @($live | Where-Object { $_ -and $plannedNames -notcontains $_ } | Sort-Object -Unique)
+        if ($removed.Count) {
+            Write-Warning "appsettings_would_be_removed: -Apply replaces every app setting of $app; these live settings are not produced by the staged config and would be removed: $($removed -join ', '). Add them to the staged config where supported (docs/runbooks/ADMIN-SELF-SERVICE.md) or re-add them after the stage."
+        }
+    }
+}
+
 function Invoke-StgBicep {
     <# what-if (preview) or create (apply) of one stage template; returns the outputs as a hashtable. #>
     param($Cfg, [string]$Template, [string]$Name, [hashtable]$Parameters, [switch]$Apply)
@@ -544,6 +679,7 @@ function Invoke-StgBicep {
         $byType = $changes | Group-Object { $_.change } | ForEach-Object { "$($_.Name)=$($_.Count)" }
         Write-Host "what-if $Name : $($byType -join ', ')"
         foreach ($c in $changes) { Write-Host ("  {0,-8} {1}" -f $c.change, ($c.id -replace '^/subscriptions/[^/]+/resourceGroups/', '')) }
+        Write-StgAppSettingRemovals $raw.changes
         return $null
     }
     $started = [DateTime]::UtcNow
@@ -584,14 +720,41 @@ function Get-StgManualEntraProblems {
     if ($mv -isnot [Collections.IDictionary]) { $p.Add('entra.manualVerification must be an object with confirmedBy and confirmedOn'); return $p.ToArray() }
     if (-not ($mv.confirmedBy -is [string] -and $mv.confirmedBy.Trim().Length)) { $p.Add('entra.manualVerification.confirmedBy must name who confirmed the Entra settings') }
     if (-not ($mv.confirmedOn -is [string] -and $mv.confirmedOn -match '^\d{4}-\d{2}-\d{2}$')) { $p.Add('entra.manualVerification.confirmedOn must be a yyyy-MM-dd date') }
+    foreach ($x in @(Get-StgNoGraphEntraProblems $Cfg 'entra.manualVerification')) { $p.Add($x) }
+    return $p.ToArray()
+}
+function Get-StgNoGraphEntraProblems {
+    # Without Graph, Stage 4 can record only configured IDs, and cannot create groups or add members.
+    param($Cfg, [string]$Label)
+    $p = [Collections.Generic.List[string]]::new()
     $existing = $Cfg.entra.existing ?? @{}
     $kinds = @('gatewayAppId', 'resolverAppId') + $(if ($Cfg.stage1.includeAdmin) { @('adminAppId') } else { @() })
-    foreach ($k in $kinds) { if (-not $existing[$k]) { $p.Add("entra.manualVerification requires entra.existing.$k") } }
+    foreach ($k in $kinds) { if (-not $existing[$k]) { $p.Add("$Label requires entra.existing.$k") } }
     foreach ($g in @($Cfg.groups)) {
-        if (-not $g.groupId) { $p.Add("entra.manualVerification requires groupId for group $($g.projectId)/$($g.classification)") }
-        if (@($g.members | Where-Object { $_ }).Count) { $p.Add("entra.manualVerification cannot add members to group $($g.projectId)/$($g.classification); group owners add them and members stays empty") }
+        if (-not $g.groupId) { $p.Add("$Label requires groupId for group $($g.projectId)/$($g.classification)") }
+        if (@($g.members | Where-Object { $_ }).Count) { $p.Add("$Label cannot add members to group $($g.projectId)/$($g.classification); group owners add them and members stays empty") }
     }
     return $p.ToArray()
+}
+function Get-StgDeferredEntraProblems {
+    # entra.deferGrants (docs/CICD-ENTRA-LAST.md): the deploying identity (a CI/CD service principal) has no
+    # Microsoft Graph permission. Stages 0-7 make no Graph call; the Entra admin runs the listed steps afterwards.
+    param($Cfg)
+    $p = [Collections.Generic.List[string]]::new()
+    foreach ($x in @(Get-StgNoGraphEntraProblems $Cfg 'entra.deferGrants')) { $p.Add($x) }
+    if ($Cfg.sync.mode -cne 'application-permission') { $p.Add('entra.deferGrants requires sync.mode application-permission: only the sync identity''s Graph permission can read the groups') }
+    foreach ($k in 'adminEditors', 'adminReaders') {
+        foreach ($u in @($Cfg.entra[$k] | Where-Object { $_ })) {
+            if ("$u" -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { $p.Add("entra.$k with entra.deferGrants must list user object IDs ('$u' is not an object ID; the pipeline identity is not a user)") }
+        }
+    }
+    return $p.ToArray()
+}
+function Test-StgEntraDeferred { param($Cfg) $Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('deferGrants') -and $Cfg.entra.deferGrants -eq $true }
+function Test-StgEntraNoGraph {
+    # entra.manualVerification or entra.deferGrants: no stage before the final Entra step calls Microsoft Graph.
+    param($Cfg)
+    ($Cfg.entra -is [Collections.IDictionary] -and $Cfg.entra.Contains('manualVerification')) -or (Test-StgEntraDeferred $Cfg)
 }
 
 function Get-StgArm { param([string]$Path, [string]$ApiVersion) Invoke-QsAz @('rest', '--method', 'get', '--url', "https://management.azure.com$Path`?api-version=$ApiVersion") }

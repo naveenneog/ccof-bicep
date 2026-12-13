@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { onboardingBody, onboardingProblems, suggestBackendId } from "../ui-v3/lib/onboarding.ts";
+import { allowedAccounts, onboardingBody, onboardingProblems, suggestBackendId } from "../ui-v3/lib/onboarding.ts";
 
 const SUB = "/subscriptions/00000000-0000-0000-0000-000000000001";
 const ACCOUNT = `${SUB}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/Foundry2-east`;
@@ -33,4 +33,11 @@ test("bad IDs, out-of-scope accounts and ccof- backend IDs are flagged before an
   }
   assert.ok(onboardingProblems({ ...draft, displayName: "x".repeat(121) }, scope).displayName);
   assert.ok(onboardingProblems({ ...draft, inferenceGeo: "mars" }, scope).inferenceGeo);
+});
+
+test("the allowed list shows only Foundry accounts by name, and scopes by resource group or subscription", () => {
+  const apim = `${SUB}/resourceGroups/rg-gw/providers/Microsoft.ApiManagement/service/gw`;
+  const listed = allowedAccounts({ resourceIds: [apim, ACCOUNT], discoveryScopes: [`${SUB}/resourceGroups/rg-ai/`, SUB] });
+  assert.deepEqual(listed.accounts, [{ id: ACCOUNT, name: "Foundry2-east" }], "APIM IDs in ADMIN_RESOURCE_IDS are not onboarding targets");
+  assert.deepEqual(listed.scopes, ["resource group rg-ai", "subscription 00000000-0000-0000-0000-000000000001"]);
 });

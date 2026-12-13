@@ -1,5 +1,24 @@
 # Deployment packets
 
+## Admin self-service
+
+| Packet | Status | Observable acceptance |
+| --- | --- | --- |
+| SS-01 contract and durable operations | Implemented, `32f1f92` | Independent capability states, exact permission/scope requirements, create-only idempotency, leases and durable results; default-off compatibility |
+| SS-02 routing publication | Implemented, `8ebb9e3` | Compatible immutable revision pools read back in every APIM before activation; partial errors retain the last verified route |
+| SS-03 Apply now | Implemented, `cd8904a` | Active-pair-only sync then reconciliation, preserving all existing guards and distinguishing accepted from completed |
+| SS-04 history and restore | Implemented, `642734b` | Immutable configuration versions, reviewed ETag-guarded validated restore, no retirement/usage/spend/audit rewind |
+| SS-05 console and private upgrade | Implemented, `365eaf8`, `97a571f`, `1c0e314`, `161d794` | Existing console components, per-feature denied states, optional deployment settings/grants, immutable private update and rollback evidence |
+| SS-06 acceptance | Blocked on SS-08/SS-09 after real attempts (SS-10 resolved) | Full gate e39482c and both admin upgrades pass with unchanged guards. Default-off compatibility and focused live history restore/ETag/auth negatives pass. Standby sync health failure rolls back exactly; other workers untouched. Routing returns generic unavailable. Its local SDK correction passes all tests in a 932.6s diagnostic run, gates 7/8 exceeded the unchanged 900s limit; the parallel runner (SS-10) brings the packet gate to 273s with no limit change. No new feature grants or Entra changes. Real Graph Apply also needs separately approved existing Graph reads |
+
+Implementation is committed on `feat/admin-self-service-ops`, not merged. Both lab admins are
+deployed; workers and customer rollout remain incomplete. A test-first Cosmos 404 correction for
+the initial operation probe/lease is locally green; its full gate and private retry remain pending.
+These implementation statuses do not close the packet: [STATUS](STATUS.md) records the green
+release gate, subsequent live failures, offline/browser evidence and remaining acceptance; [UNKNOWNS](UNKNOWNS.md)
+SS-03 and SS-04 remain open; SS-05 is resolved by the full green gate and SS-06 by content-addressed rollback.
+No customer rollout or CI/CD work is implied.
+
 | Packet | Status | Observable acceptance |
 | --- | --- | --- |
 | DR-BYO standby | Standby-only release in review; customer validation pending | An explicitly supplied standby VNet ID can name a different resource group; existing-network Bootstrap does not deploy or alter network resources; later private endpoint, DNS-record and VNet-integration changes require explicit approval; manual Entra and private publishing remain explicit and verifiable |
@@ -36,6 +55,7 @@ Details and stage owners: [DR implementation](design/DR-IMPLEMENTATION.md).
 
 | Packet | Status | Acceptance |
 | --- | --- | --- |
+| Network diagram export sync | Complete; fix merged at 2941fc4, full gate passes at 474ec8a | CCOF and DR generated text exports are LF-stable across platforms; manifests match; architecture asset checks and `git diff --check` pass; full packet gate exits 0 |
 | V3-names | Complete | Names plus full IDs across V3; authenticated Graph lookup with explicit failures; admin-only VDI upgrade guide |
 | Stage 1 resources-only proof | Complete | Compile and inspect templates, deploy new lab services, verify live properties, document permissions and evidence |
 | Later-stage separation | Complete | Stages 0-8 exercised in the existing Fabrikam lab/Contoso labs; prerequisite-first DR workflow remains separate |

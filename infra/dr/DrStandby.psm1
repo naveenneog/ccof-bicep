@@ -293,6 +293,8 @@ function New-DrStandbyStagedConfig {
     $b.location = [string]$sec.location
     $b.syncTimerEnabled = $false
     if ($b.reconciler) { $b.reconciler.timerEnabled = $false }
+    # Admin operations may coordinate across regions, but never opt the standby into timer writes.
+    # Keep the approved workerResourceIds snapshot unchanged; do not substitute the local B apps.
     $sn = $sec.subnets
     $b.network = [ordered]@{ mode = 'existing'; existing = [ordered]@{
             privateEndpointSubnetId = "$VnetId/subnets/$($sn.privateEndpoints.name)"
@@ -433,15 +435,17 @@ function Get-DrCosmosSteps {
 }
 
 # Admin app SPA redirect URIs for the standby admin host (Config phase). A Stage 4 record with
-# verification 'manual' (entra.manualVerification) means the operator has no Microsoft Graph access, so the
-# URIs are printed for the Entra admin to add in the Entra admin center and no Graph call is made.
+# verification 'manual' (entra.manualVerification) or 'deferred' (entra.deferGrants) means the operator has
+# no Microsoft Graph access, so the URIs are printed for the Entra admin to add in the Entra admin center and
+# no Graph call is made.
 function Invoke-DrAdminRedirects {
     param($Stage4, [string]$AdminHost, [switch]$Apply, [scriptblock]$GetApp, [scriptblock]$PatchApp)
     $want = @("https://$AdminHost/api/console", "https://$AdminHost/api/console-v3")
-    if ("$(Get-DrValue $Stage4 'verification')" -ceq 'manual') {
+    $verification = "$(Get-DrValue $Stage4 'verification')"
+    if ($verification -cin @('manual', 'deferred')) {
         $appId = Get-DrValue (Get-DrValue $Stage4 'admin') 'appId'
-        Write-Host "manual Entra verification: the Entra admin adds these Single-page application redirect URIs to admin app $appId (App registrations > Authentication), if not already present: $($want -join ', '). No Microsoft Graph call."
-        return [ordered]@{ mode = 'manual'; redirects = $want }
+        Write-Host "$verification Entra verification: the Entra admin adds these Single-page application redirect URIs to admin app $appId (App registrations > Authentication), if not already present: $($want -join ', '). No Microsoft Graph call."
+        return [ordered]@{ mode = $verification; redirects = $want }
     }
     $app = & $GetApp
     $have = @($app.spa.redirectUris)

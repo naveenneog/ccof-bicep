@@ -22,3 +22,6 @@ infra/quickstart/.generated/
 
 # Prevent concurrent Stage 7 package builds in one worktree
 .staged-stage7.lock
+
+# One-command update releases (infra/update/Build-CcofRelease.ps1)
+.ccof-releases/

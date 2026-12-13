@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ApiFailure, api, errorMessage, useQuery } from "../lib/api.ts";
-import { Button, CapabilityNotice, DataTable, Empty, ErrorNote, Field, Loading, PageHeader, Review, Section, StatePill, diff, useToast } from "../components/ui.tsx";
+import { Button, CapabilityNotice, DataTable, Empty, ErrorNote, Field, Icon, Loading, PageHeader, Review, Section, StatePill, diff, useToast } from "../components/ui.tsx";
 import { useSession } from "../components/shell.tsx";
 import { href } from "../lib/router.ts";
-import { BackendOnboarding } from "../components/backend-onboarding.tsx";
+import { BackendOnboarding, GuideFixView } from "../components/backend-onboarding.tsx";
+import { entryPoint, errorGuide } from "../lib/onboarding-guide.ts";
 
 // ADR 0034. A registered backend names one approved Foundry Anthropic endpoint. Registration authorizes no
 // project; an editor picks fallbacks per project (project Settings > Backend failover).
@@ -52,8 +53,13 @@ export function Backends() {
   if (q.error) return <div className="page"><PageHeader title="Backends" /><ErrorNote error={q.error} retry={q.reload} /></div>;
   const rows: any[] = q.data?.backends ?? [];
   const editable = Boolean(q.data?.editable && session.canWrite);
-  const canOnboard = Boolean(onboardingInfo.data?.enabled && onboardingInfo.data?.editable && session.canWrite);
-  const onboardingError = onboardingInfo.error && !(onboardingInfo.error instanceof ApiFailure && onboardingInfo.error.status === 404) ? onboardingInfo.error : null;
+  const infoError = onboardingInfo.error instanceof ApiFailure ? { status: onboardingInfo.error.status, code: onboardingInfo.error.code }
+    : onboardingInfo.error ? { status: 0, code: "unavailable" } : null;
+  const entry = entryPoint(infoError, onboardingInfo.data ?? null, editable && session.canWrite);
+  const canOnboard = entry === "button";
+  const onboardingError = entry === "notice" ? onboardingInfo.error : null;
+  const setupGuide = entry === "setup" && onboardingInfo.error instanceof ApiFailure
+    ? errorGuide({ status: onboardingInfo.error.status, code: onboardingInfo.error.code, problems: onboardingInfo.error.problems }, { accountId: "", targets: [], discoveryScopes: [], resourceIds: [] }) : null;
 
   const d = draft ?? EMPTY;
   const ranges = parseRanges(d.breaker.ranges);
@@ -95,6 +101,14 @@ export function Backends() {
           {canOnboard && <Button icon="plus" onClick={() => setOnboarding(true)}>Onboard Foundry account</Button>}
           <Button variant="primary" icon="plus" onClick={() => { setEditing(null); setDraft(EMPTY); }}>Register backend</Button></> : undefined} />
       {editable && onboardingError && !onboarding && <CapabilityNotice cap={{ state: "unavailable", reason: errorMessage(onboardingError) }} what="Onboarding a Foundry account" />}
+      {setupGuide && !onboarding && !draft && !review && <div className="notice notice-warn" role="status">
+        <Icon name="warn" />
+        <div>
+          <p><strong>Onboarding a Foundry account is on but not fully configured</strong> <StatePill state="warning" label="setup needed" /></p>
+          <p className="muted">Reason: <code>{(onboardingInfo.error as ApiFailure).problems?.join(", ") || "onboarding_misconfigured"}</code></p>
+          <GuideFixView fix={setupGuide} />
+        </div>
+      </div>}
       {onboarding && onboardingInfo.data ? (
         <BackendOnboarding scope={onboardingInfo.data} onDone={q.reload} onCancel={() => setOnboarding(false)} />
       ) : review ? (
