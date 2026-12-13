@@ -29,6 +29,14 @@ parameters:
   - name: agentPool
     type: string
     default: ccof-vnet
+  # One-command code update (docs/runbooks/UPDATE.md): build, preview, apply after the ccof-<env>-update approval.
+  - name: updateOnly
+    type: boolean
+    default: false
+  - name: updateAccess
+    type: string
+    default: Private
+    values: [Private, Public]
 
 variables:
   - group: ccof-${{ parameters.environment }}
@@ -37,6 +45,8 @@ variables:
 
 stages:
   - stage: deploy
+    ${{ if parameters.updateOnly }}:
+      condition: false
     displayName: Stages 0-7 and DR (Entra grants deferred)
     jobs:
       - job: preflight
@@ -228,3 +238,71 @@ stages:
                 ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
                 ./infra/staged/Invoke-EntraFinalize.ps1 -ConfigPath '${{ parameters.configPath }}' -StateDirectory '$(stateDir)' -Validate
                 # Stage 8 acceptance needs a pilot user's token: run it interactively, not from this identity.
+
+  # Code update only (inserted only when updateOnly): never runs a stage or DR phase (Stage 5 rewrites app settings);
+  # app settings and region B timer fences are verified unchanged. Private needs agentPool inside the VNet.
+  # Approval: add an Approvals check on the Azure DevOps environment ccof-<env>-update.
+  - ${{ if parameters.updateOnly }}:
+    - stage: update
+      displayName: Code update (build, preview, approve, apply)
+      dependsOn: []
+      jobs:
+        - job: update_preview
+          displayName: Build one release and preview
+          pool: { name: '${{ parameters.agentPool }}' }
+          steps:
+            - checkout: self
+            - task: NodeTool@0
+              inputs: { versionSpec: '22.x' }
+            - task: AzureCLI@2
+              inputs:
+                azureSubscription: $(azureServiceConnection)
+                scriptType: pscore
+                scriptLocation: inlineScript
+                inlineScript: |
+                  ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
+                  $u = @{ ConfigPath = '${{ parameters.configPath }}'; StateDirectory = '$(stateDir)'; Access = '${{ parameters.updateAccess }}'; ReleaseRoot = '$(Build.ArtifactStagingDirectory)/ccof-releases' }
+                  $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                  if ($drConfig) {
+                    $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                    $standby = [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $dr.standby.stateDirectory))
+                    ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby -StateUrl '$(ccofStateUrl)/dr'
+                    $u.DrConfigPath = $drConfig
+                  }
+                  pwsh -NoProfile -File infra/update/Build-CcofRelease.ps1 -ConfigPath '${{ parameters.configPath }}' -OutputRoot $u.ReleaseRoot
+                  if ($LASTEXITCODE) { throw "Build-CcofRelease failed (exit $LASTEXITCODE)" }
+                  ./infra/update/Update-Ccof.ps1 @u
+                  if ($LASTEXITCODE) { throw "Update-Ccof preview refused (exit $LASTEXITCODE)" }
+            - publish: $(Build.ArtifactStagingDirectory)/ccof-releases
+              artifact: ccof-release
+
+        - deployment: update_apply
+          displayName: Apply the previewed release
+          dependsOn: update_preview
+          condition: and(succeeded(), eq('${{ parameters.apply }}', 'True'))
+          pool: { name: '${{ parameters.agentPool }}' }
+          environment: ccof-${{ parameters.environment }}-update
+          strategy:
+            runOnce:
+              deploy:
+                steps:
+                  - checkout: self
+                  - download: current
+                    artifact: ccof-release
+                  - task: AzureCLI@2
+                    inputs:
+                      azureSubscription: $(azureServiceConnection)
+                      scriptType: pscore
+                      scriptLocation: inlineScript
+                      inlineScript: |
+                        ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory '$(stateDir)' -StateUrl '$(ccofStateUrl)'
+                        $u = @{ ConfigPath = '${{ parameters.configPath }}'; StateDirectory = '$(stateDir)'; Access = '${{ parameters.updateAccess }}'; ReleaseRoot = '$(Pipeline.Workspace)/ccof-release' }
+                        $drConfig = '${{ trim(parameters.drConfigPath) }}'
+                        if ($drConfig) {
+                          $dr = Get-Content -Raw $drConfig | ConvertFrom-Json
+                          $standby = [IO.Path]::GetFullPath((Join-Path (Split-Path $drConfig -Parent) $dr.standby.stateDirectory))
+                          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby -StateUrl '$(ccofStateUrl)/dr'
+                          $u.DrConfigPath = $drConfig
+                        }
+                        ./infra/update/Update-Ccof.ps1 @u -Apply
+                        if ($LASTEXITCODE) { throw "Update-Ccof failed (exit $LASTEXITCODE); see the table, then docs/runbooks/UPDATE.md (rollback)" }

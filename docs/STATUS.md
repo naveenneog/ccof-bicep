@@ -1,5 +1,35 @@
 # Current work
 
+## One-command code update (branch feat/single-update)
+
+**Packet:** SINGLE-UPDATE ([UPDATE.md](runbooks/UPDATE.md), [ADR 0043](adr/0043-one-command-code-update.md)).
+
+Acceptance:
+- One build command produces a verified release.
+- One update command deploys it to every app in both regions, preview by default:
+  - public apps directly
+  - private apps from inside the VNet (or opt-in temporary caller-IP access restored in `finally`)
+- Settings and DR fences are proven unchanged.
+- `-Rollback` works.
+- CI/CD runs are opt-in and gated.
+- Default CI runs are unchanged.
+
+Proof: `pwsh tests/Test-CcofUpdate.ps1`, `pwsh tests/Test-CicdTemplates.ps1`, and `pwsh scripts/run-tests.ps1` with an isolated logged-out
+`AZURE_CONFIG_DIR`. Not merged.
+
+Live (MCAPS lab, INFSIM-STG-RG, 2026-12-13):
+- Build took 700 s and produced 4 packages.
+- The preview found 8 apps with the region B fences `true`. Region A private apps were refused from outside
+  the VNet, and nothing was changed.
+- `-Access Public -Region B -Apply`: 4/4 ok in 518 s; the fences are still `true`.
+- `-Access Private -TemporaryPublicAccess -App resolver -Region A -Apply`:
+  - The first try hit SCM 403 because the change had not propagated. Access was restored, and this led to
+    the readiness wait.
+  - The retry was ok in 156 s.
+- All 8 apps' access settings match the pre-run snapshot. The only difference is on the resolver: the
+  null default actions now read back as explicit `Allow`, which is equivalent.
+- `-Rollback` refused with `no_previous_release`, as expected.
+- Not run live: the in-VNet path (the update VM was deallocated).
 ## CI/CD with the Entra grants last (branch feat/cicd-entra-last)
 
 **Packet:** CICD-ENTRA-LAST ([CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md)). Acceptance: with ntra.deferGrants: true

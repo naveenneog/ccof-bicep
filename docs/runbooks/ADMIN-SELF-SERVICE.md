@@ -261,6 +261,8 @@ guessed ARM invoke fallback. Never flip timer settings or enable B's writers to 
 
 ## 3. First private code upgrade
 
+> **Superseded (2026-12-13):** use [UPDATE.md](UPDATE.md) `-Access Private` from the update VM. It updates admin, sync, reconciler and resolver in both regions in one command, keeps every app setting and the region B fences, and rolls back with `-Rollback`. The steps below are kept for reference.
+
 Use the existing lab VM/private SCM setup in [ADMIN-UPDATE-FROM-VM](ADMIN-UPDATE-FROM-VM.md).
 Do not create a replacement VM, public SCM exception, new outbound path or temporary public access
 as part of an upgrade. The VM must already be running; the updater refuses a stopped VM, it does
@@ -439,6 +441,8 @@ The admin API calls use an Azure CLI token for `api://<ADMIN_AUDIENCE>/Projects.
 client must be preauthorized and listed in `ADMIN_ALLOWED_CLIENT_IDS`.
 
 ## 4. Future updates, rollback and evidence
+
+> **Superseded (2026-12-13):** use [UPDATE.md](UPDATE.md) `-Access Private` from the update VM. It updates admin, sync, reconciler and resolver in both regions in one command, keeps every app setting and the region B fences, and rolls back with `-Rollback`. The steps below are kept for reference.
 
 For every later release use the **last successfully deployed** commit/hash as the previous pair;
 retain both ZIPs and evidence outside the VM according to your recovery policy. Update both admin

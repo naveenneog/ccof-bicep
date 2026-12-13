@@ -44,6 +44,24 @@ foreach ($pair in @(@('deploy.yml', $gh), @('azure-pipelines.yml', $ado))) {
     Assert-Contract ($text -match '(?i)self-hosted' -and $text -match '(?i)private endpoint') "$name must state that private endpoints need a runner or agent inside the VNet."
 }
 
+# One-command code update (docs/runbooks/UPDATE.md): opt-in, approval-gated, never a stage; the default run unchanged.
+Assert-Contract ($gh -match "(?m)^      update_only:\s*\r?\n\s+description:[^\n]*\n\s+type: boolean\s*\r?\n\s+default: false") 'deploy.yml update_only must be a boolean input that defaults to false.'
+Assert-Contract ($gh -match "(?m)^  preflight:\s*\r?\n    if: \$\{\{ !inputs\.update_only \}\}\s*\r?\n    name: Stage 0") 'deploy.yml: the stage jobs must skip (through preflight) only when update_only is set.'
+Assert-Contract (([regex]::Matches($gh, '(?m)^    if:[^\n]*update_only')).Count -eq 3) 'deploy.yml: only preflight, update-preview and update may test update_only.'
+$ghUpdate = $gh.Substring([Math]::Max(0, $gh.IndexOf("`n  update-preview:")))
+Assert-Contract ($gh.Contains("`n  update-preview:") -and $ghUpdate -match '(?m)^    if: inputs\.update_only\s*$' -and $ghUpdate -match '(?m)^    if: inputs\.update_only && inputs\.apply\s*$' -and
+    $ghUpdate -match 'environment: \$\{\{ inputs\.environment \}\}-gate-update') 'deploy.yml update jobs must run only with update_only, and apply only after the <env>-gate-update approval.'
+$adoUpdate = $ado.Substring([Math]::Max(0, $ado.IndexOf('- stage: update')))
+Assert-Contract ($ado -match "(?m)^  - name: updateOnly\s*\r?\n\s+type: boolean\s*\r?\n\s+default: false") 'azure-pipelines.yml updateOnly must be a boolean parameter that defaults to false.'
+Assert-Contract ($ado -match "(?m)^  - stage: deploy\s*\r?\n    \$\{\{ if parameters\.updateOnly \}\}:\s*\r?\n      condition: false") 'azure-pipelines.yml: the deploy stage may change only when updateOnly is set (compile-time insertion; default YAML unchanged).'
+Assert-Contract ($ado -match "(?m)^  - \$\{\{ if parameters\.updateOnly \}\}:\s*\r?\n    - stage: update" -and $adoUpdate -match 'environment: ccof-\$\{\{ parameters\.environment \}\}-update' -and
+    $adoUpdate -match "condition: and\(succeeded\(\), eq\('\$\{\{ parameters\.apply \}\}', 'True'\)\)") 'azure-pipelines.yml update stage must exist only with updateOnly, and apply only through the approved environment.'
+foreach ($pair in @(@('deploy.yml', $ghUpdate), @('azure-pipelines.yml', $adoUpdate))) {
+    $name, $text = $pair
+    Assert-Contract ($text -match 'Build-CcofRelease\.ps1' -and $text -match 'Update-Ccof\.ps1 @u -Apply' -and $text -match 'Update-Ccof\.ps1 @u\s*\r?\n') "$name update must build once, preview, then apply the same release."
+    Assert-Contract ($text -notmatch '-Stages ' -and $text -notmatch 'Invoke-DrStandby') "$name update must never run a stage or DR phase (Stage 5 rewrites app settings)."
+}
+
 # The public CI stays offline: no cloud sign-in leaks into it.
 $public = Get-Content -Raw (Join-Path $root '.github/workflows/public-ci.yml')
 Assert-Contract ($public -notmatch 'azure/login|id-token') 'public-ci.yml must stay offline.'
