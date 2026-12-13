@@ -115,7 +115,7 @@ function Invoke-CcofUpdate {
     param([Parameter(Mandatory)][string]$ConfigPath, [string]$StateDirectory, [string]$DrConfigPath, [string]$Release, [string]$ReleaseRoot,
         [Parameter(Mandatory)][ValidateSet('Public', 'Private')][string]$Access, [switch]$Apply, [switch]$Rollback,
         [string[]]$App, [ValidateSet('A', 'B')][string[]]$Region, [switch]$TemporaryPublicAccess, [string]$CallerIp, [switch]$AllowOpenFence,
-        [int]$PollSeconds = 15, [int]$PollAttempts = 20, [scriptblock]$NetworkProbe = $script:DefaultNetworkProbe)
+        [int]$PollSeconds = 15, [int]$PollAttempts = 20, [scriptblock]$NetworkProbe = $script:DefaultNetworkProbe, [scriptblock]$ScmReadyProbe = $script:DefaultScmReadyProbe)
     $result = [pscustomobject]@{ ExitCode = 2; Mode = $(if ($Apply) { 'apply' } else { 'preview' }); Rows = @(); Release = $null; Message = '' }
     if (-not $ReleaseRoot) { $ReleaseRoot = Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) '.ccof-releases' }
     try {
@@ -165,7 +165,7 @@ function Invoke-CcofUpdate {
         elseif ($fenceOpen -and -not $AllowOpenFence) { "refused: DR fence $($t.FenceSetting) is not true" }
         elseif ($Apply) { 'deploy' } else { 'would deploy' }
         if ($manifest.apps.Contains($t.Key)) { $row.Package = $manifest.apps[$t.Key].sha256.Substring(0, 12) }
-        @{ T = $t; Row = [pscustomobject]$row; Settings = $settings }
+        @{ T = $t; Row = [pscustomobject]$row; Settings = $settings; ScmHost = $(if ($method -eq 'temporary-access') { Get-CcofScmHost $site $t }) }
     }) } catch { $result.Message = "preflight_failed (nothing was changed): $_"; return $result }
     $result.Rows = @($plan | ForEach-Object { $_.Row })
     if (@($result.Rows | Where-Object { $_.Action -like 'refused*' }).Count) { $result.Message = 'refused: nothing was changed'; return $result }
@@ -180,7 +180,7 @@ function Invoke-CcofUpdate {
         $zip = Join-Path $Release $manifest.apps[$t.Key].file
         $problem = $null
         if ($row.Method -eq 'temporary-access') {
-            $r = Invoke-CcofTemporaryAccess -T $t -CallerIp $CallerIp -EvidenceDirectory $evidence -SettleSeconds $PollSeconds -Action { Invoke-CcofAppDeploy $t $zip }
+            $r = Invoke-CcofTemporaryAccess -T $t -CallerIp $CallerIp -EvidenceDirectory $evidence -SettleSeconds $PollSeconds -ReadyProbe $ScmReadyProbe -ScmHost $p.ScmHost -ReadyAttempts $PollAttempts -Action { Invoke-CcofAppDeploy $t $zip }
             if ($r.RestoreProblem) { $row.Result = $r.RestoreProblem; $exit = 3; continue }
             if ($r.ActionError) { $problem = "deploy_failed: $($r.ActionError)" }
         } else {

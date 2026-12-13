@@ -121,7 +121,7 @@ $bad = Join-Path $scratch 'bad'; New-Lab $bad -NoDr
 $err = $null; try { Get-CcofTargets -ConfigPath (Join-Path $bad 'staged.config.json') } catch { $err = "$_" }
 Check 'discovery refuses a state written for another resource group' ($err -match '^state_target_mismatch')
 
-$base = @{ Release = $r1; ReleaseRoot = $releases; PollSeconds = 0; PollAttempts = 2; NetworkProbe = { param($HostName) @{ Private = $true; Reachable = $true } } } + $ctx
+$base = @{ Release = $r1; ReleaseRoot = $releases; PollSeconds = 0; PollAttempts = 2; NetworkProbe = { param($HostName) @{ Private = $true; Reachable = $true } }; ScmReadyProbe = { param($HostName) 401 } } + $ctx
 
 # ---- default: preview, no Azure change
 $w = New-World; Set-CcofAzRunner (New-AzStub $w)
@@ -184,6 +184,16 @@ Check 'a deploy under temporary access succeeds and leaves access exactly as bef
 $w = New-World; Set-CcofAzRunner (New-AzStub $w); $w.restoreDrift = $true
 $out = Invoke-CcofUpdate @outside -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A
 Check 'a readback that differs from the snapshot exits 3 (restore_mismatch)' ($out.ExitCode -eq 3 -and @($out.Rows | Where-Object Result -match 'restore_mismatch').Count -eq 1)
+
+# Opening access takes time to propagate (live: 403 "Web App - Unavailable" after 15 s): wait until SCM answers.
+$w = New-World; Set-CcofAzRunner (New-AzStub $w); $script:probeCodes = [Collections.Generic.Queue[int]]::new([int[]](403, 403, 401)); $script:probeHosts = @()
+$slow = $outside.Clone(); $slow.PollAttempts = 5; $slow.ScmReadyProbe = { param($HostName) $script:probeHosts += $HostName; $script:probeCodes.Dequeue() }
+$out = Invoke-CcofUpdate @slow -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A
+Check 'temporary access waits until SCM stops answering 403, then deploys' ($out.ExitCode -eq 0 -and $script:probeHosts.Count -eq 3 -and $script:probeHosts[0] -eq 'lab-resolver.scm.azurewebsites.net' -and $w.sites['lab-resolver'].deployments -eq 1)
+$w = New-World; Set-CcofAzRunner (New-AzStub $w)
+$blocked = $outside.Clone(); $blocked.ScmReadyProbe = { param($HostName) 403 }
+$out = Invoke-CcofUpdate @blocked -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A
+Check 'SCM still blocked after the opening: no deploy, scm_not_ready, access restored' ($out.ExitCode -eq 1 -and $out.Rows[0].Result -match 'scm_not_ready' -and $w.sites['lab-resolver'].deployments -eq 0 -and $w.sites['lab-resolver'].pna -eq 'Disabled')
 
 # ---- settings must not change; a change fails loudly (no settings are written back)
 $w = New-World -PrivateAccess 'Enabled'; Set-CcofAzRunner (New-AzStub $w); $w.settingsDrift['lab-admin'] = $true

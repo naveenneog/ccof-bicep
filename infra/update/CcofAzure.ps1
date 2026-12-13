@@ -52,6 +52,12 @@ $script:DefaultNetworkProbe = {
     @{ Private = $private; Reachable = $reachable; Addresses = @($addrs | ForEach-Object { "$_" }) }
 }
 
+# HTTP status of an unauthenticated SCM request: 403 while access is blocked, 302/401 once this caller gets through; 0 = no answer.
+$script:DefaultScmReadyProbe = {
+    param([string]$HostName)
+    try { [int](Invoke-WebRequest -Uri "https://$HostName/api/deployments" -Method Head -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 15 -ErrorAction SilentlyContinue).StatusCode } catch { 0 }
+}
+
 function Get-CcofCallerIp {
     $ip = [string](Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 15)
     if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { throw "caller_ip_unknown: could not read this machine's public IPv4; pass -CallerIp." }
@@ -105,10 +111,12 @@ function Invoke-CcofTemporaryAccess {
     <#
     .SYNOPSIS
         Opt-in (-TemporaryPublicAccess) for a machine outside the VNet: snapshot the access settings to the
-        evidence folder, deny the main site and allow only CallerIp/32 on SCM, enable public access, run
-        Action, then ALWAYS restore (finally) and read back. Returns ActionError and RestoreProblem.
+        evidence folder, deny the main site and allow only CallerIp/32 on SCM, enable public access, wait until
+        ReadyProbe sees SCM answer something other than 403 (the change takes time to propagate), run Action,
+        then ALWAYS restore (finally) and read back. Returns ActionError and RestoreProblem.
     #>
-    param([Parameter(Mandatory)]$T, [Parameter(Mandatory)][string]$CallerIp, [Parameter(Mandatory)][scriptblock]$Action, [string]$EvidenceDirectory, [int]$SettleSeconds = 30)
+    param([Parameter(Mandatory)]$T, [Parameter(Mandatory)][string]$CallerIp, [Parameter(Mandatory)][scriptblock]$Action, [string]$EvidenceDirectory, [int]$SettleSeconds = 30,
+        [scriptblock]$ReadyProbe, [string]$ScmHost, [int]$ReadyAttempts = 20)
     $original = Get-CcofAccess $T
     if ($EvidenceDirectory) {
         New-Item -ItemType Directory -Path $EvidenceDirectory -Force | Out-Null
@@ -121,7 +129,15 @@ function Invoke-CcofTemporaryAccess {
                     ipSecurityRestrictions = @(); ipSecurityRestrictionsDefaultAction = 'Deny'; scmIpSecurityRestrictionsUseMain = $false
                     scmIpSecurityRestrictionsDefaultAction = 'Deny'; scmIpSecurityRestrictions = @(@{ ipAddress = "$CallerIp/32"; action = 'Allow'; priority = 100; name = 'ccof-update-temporary' }) } }
             $null = Invoke-CcofArm $T 'patch' '' @{ properties = @{ publicNetworkAccess = 'Enabled' } }
-            if ($SettleSeconds) { Start-Sleep -Seconds $SettleSeconds }
+            if ($ReadyProbe) {
+                $code = 0
+                for ($i = 1; $i -le [Math]::Max(1, $ReadyAttempts); $i++) {
+                    $code = [int](& $ReadyProbe $ScmHost)
+                    if ($code -and $code -ne 403) { break }
+                    if ($SettleSeconds) { Start-Sleep -Seconds $SettleSeconds }
+                }
+                if (-not $code -or $code -eq 403) { throw "scm_not_ready: $ScmHost still answers $code after the opening (is $CallerIp this machine's egress IP? pass -CallerIp); nothing was deployed" }
+            } elseif ($SettleSeconds) { Start-Sleep -Seconds $SettleSeconds }
             & $Action
         } catch { $actionError = "$_" }
     } finally {

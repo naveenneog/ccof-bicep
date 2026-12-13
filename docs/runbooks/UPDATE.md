@@ -112,8 +112,10 @@ changes the network posture). For each private app, one at a time, the command:
 1. Writes the current access settings to `.ccof-releases/evidence/<time>/access-before-<app>.json`.
 2. Sets the main site to deny all, and SCM to allow only your IP (`<ip>/32`, rule `ccof-update-temporary`;
    `-CallerIp` overrides detection).
-3. Enables public network access, deploys, then **in a `finally` block** restores the exact original public
-   network access and rules, even when the deploy fails.
+3. Enables public network access, then waits until SCM stops answering 403, because the change takes
+   time to propagate (up to 20 × 15 s). If SCM is still blocked, it stops with `scm_not_ready` and deploys
+   nothing. Then it deploys and, **in a `finally` block**, restores the exact original public network
+   access and rules, even when the deploy fails.
 4. Reads the settings back, and returns exit 3 if they differ.
 
 The app is reachable from that one IP for only the minutes of its own deploy.
