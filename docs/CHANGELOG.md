@@ -2,6 +2,9 @@
 
 ## Unreleased - Production runbook
 
+- ci: `public-ci.yml` also runs `npm ci` in `admin/` before the typecheck. Root tests import `admin/src` (Apply
+  runtime) since cd8904a, and the root typecheck failed with `Cannot find module 'jose'` on every self-service commit.
+
 - docs: `docs/runbooks/PRODUCTION-DEPLOYMENT.md`, the step-by-step production checklist (pre-checks, configuration
   review, runner and state, Stages 0-7, DR region B, Entra steps last, verification, stop points) built from the
   InfySim rehearsal of 2026-12-13. Linked from the runbooks index.

@@ -41,7 +41,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Install locked dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Root tests import admin/src (Apply runtime), which resolves its packages from admin/node_modules.
+          npm ci --prefix admin --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install reviewed Bicep compiler
         run: az bicep install --version v0.46.1
       - name: Full exported Node and PowerShell suites
