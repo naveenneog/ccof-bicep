@@ -19,6 +19,12 @@
   deployed resources (pipeline steps only); validation with a DR configuration checks region B too.
 - docs(cicd): the APIM backend `Tls13` key is accepted on StandardV2 and reads back `True`; `scmMinTlsVersion`
   stays 1.2 with `minTlsVersion: '1.3'`.
+- fix(staged,dr): on a fresh install Stage 5 (and DR Config) ran `syncfunctiontriggers` before any code was
+  published; the empty Flex host answers "InternalServerError from host runtime" and the stage failed. When
+  no code has been deployed yet (no Stage 7 record, no DR Code phase) that one error is now recorded as
+  `verify.triggerSyncDeferred` with a warning; the code deployment syncs the triggers. Any other error, and
+  every run after code exists, behaves as before (tested). Upgrade impact: none for deployed environments
+  (Stage 7 already recorded, so the default path is unchanged).
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 

@@ -67,7 +67,7 @@ $outputs = switch ($Stage) {
     2 { Invoke-Stage2 $cfg -Apply:$Apply }
     3 { Invoke-Stage3 $cfg -Apply:$Apply }
     4 { Invoke-Stage4 $cfg -Apply:$Apply }
-    5 { Invoke-Stage5 $cfg -Apply:$Apply }
+    5 { Invoke-Stage5 $cfg -Apply:$Apply -CodePending:(-not (Read-StgState $cfg).stages['7']) }
     6 { Invoke-Stage6 $cfg -Apply:$Apply }
     7 { Invoke-Stage7 $cfg -Apply:$Apply }
     8 { Invoke-Stage8 $cfg -Apply:$Apply }
