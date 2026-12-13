@@ -95,4 +95,11 @@ function Get-SsSiteHost {
     return "$($Site.defaultHostName)"
 }
 
-Export-ModuleMember -Function Get-SsAcceptanceVerdict, ConvertFrom-SsTraceRow, ConvertTo-SsInstant, Get-SsSiteHost
+# Log window for the run lines: createdAt-1m .. updatedAt+2m; a refused POST has neither, so use now.
+function Get-SsLogWindow {
+    param($CreatedAt, $UpdatedAt, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+    $c = ConvertTo-SsInstant $CreatedAt; $u = ConvertTo-SsInstant $UpdatedAt
+    [ordered]@{ from = $(if ($c) { $c.AddMinutes(-1) } else { $Now.AddMinutes(-1) }); to = $(if ($u) { $u.AddMinutes(2) } else { $Now }) }
+}
+
+Export-ModuleMember -Function Get-SsAcceptanceVerdict, ConvertFrom-SsTraceRow, ConvertTo-SsInstant, Get-SsSiteHost, Get-SsLogWindow

@@ -70,6 +70,12 @@ foreach ($case in $cases.Keys) {
     Assert ($failed.Count -eq 1 -and $failed[0] -ceq $id) "Breaking $id must fail only $id; failed: $($failed -join ', ')"
 }
 
+# A refused POST (403/409/412/503) has no createdAt: the collector must still build its log window and write the verdict.
+$now = [DateTimeOffset]::Parse('2026-12-11T10:05:00Z')
+$w = Get-SsLogWindow -CreatedAt $null -UpdatedAt $null -Now $now
+Assert ($w.from -eq $now.AddMinutes(-1) -and $w.to -eq $now) 'A refused Apply must give the window [now-1m, now].'
+$w = Get-SsLogWindow -CreatedAt '2026-12-11T10:00:00.5Z' -UpdatedAt '2026-12-11T10:01:30Z' -Now $now
+Assert ($w.from -eq [DateTimeOffset]::Parse('2026-12-11T09:59:00.5Z') -and $w.to -eq [DateTimeOffset]::Parse('2026-12-11T10:03:30Z')) 'A job window is createdAt-1m to updatedAt+2m.'
 $row = ConvertFrom-SsTraceRow ([pscustomobject]@{ TimeGenerated = 't'; AppRoleName = 'p-sync'; OperationName = 'applyControl'; Message = '{"schema":"ccof.sync.run.v1","runId":"r","outcome":"succeeded","finishedAt":"2026-12-11T10:00:30.9Z"}' })
 Assert ($row.function -ceq 'applyControl' -and $row.runId -ceq 'r') 'A run line must map to a receipt candidate.'
 Assert ($null -eq (ConvertFrom-SsTraceRow ([pscustomobject]@{ Message = 'Executing Functions.applyControl' }))) 'Host lines are not receipts.'

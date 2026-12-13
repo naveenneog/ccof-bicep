@@ -6,6 +6,12 @@
   review, runner and state, Stages 0-7, DR region B, Entra steps last, verification, stop points) built from the
   InfySim rehearsal of 2026-12-13. Linked from the runbooks index.
 
+- fix(admin): the backend registry publication fence (lease documents and 409 `registry_publication_in_progress`)
+  now applies only with `ADMIN_ROUTING_PUBLISH_ENABLED=true`. Without it, registry saves behave as before the
+  self-service release. Found by the release review against main; test `admin/tests/registry-fence-gate.test.ts`.
+- fix(self-service): `Invoke-SelfServiceAcceptance.ps1 -Phase Apply` no longer stops before writing `summary.json`
+  when the Apply POST is refused (403/409/412/503); the log window falls back to the current time (`Get-SsLogWindow`).
+
 ## Unreleased - InfySim production rehearsal fixes (2026-12-13)
 
 - fix(manual): `Invoke-SelfServiceAcceptance.ps1` read the admin host from the top level of

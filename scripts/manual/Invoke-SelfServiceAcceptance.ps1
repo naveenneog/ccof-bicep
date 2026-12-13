@@ -125,8 +125,8 @@ if ($Phase -eq 'Apply') {
     Save '47-apply-job-from-standby.json' ([ordered]@{ status = $cross.status; response = $cross.body })
 
     Write-Host "5/5 worker run lines (waits up to $LogWaitMinutes min for ingestion)"
-    $from = ([DateTimeOffset](ConvertTo-SsInstant $post.body.createdAt)).AddMinutes(-1)
-    $to = $(if ($final.updatedAt) { ([DateTimeOffset](ConvertTo-SsInstant $final.updatedAt)).AddMinutes(2) } else { [DateTimeOffset]::UtcNow })
+    $window = Get-SsLogWindow -CreatedAt $post.body.createdAt -UpdatedAt $final.updatedAt
+    $from = $window.from; $to = $window.to
     $workspaces = @($admins | ForEach-Object { $_.settings.ADMIN_WORKSPACE_ID } | Where-Object { $_ } | Sort-Object -Unique)
     $kql = "AppTraces | where TimeGenerated between (datetime($($from.ToString('o'))) .. datetime($($to.ToString('o')))) | where Message has 'ccof.sync.run.v1' or Message has 'ccof.reconciler.run.v1' | project TimeGenerated, AppRoleName, OperationName, Message"
     $wantSync = ConvertTo-SsInstant $final.result.syncFinishedAt; $wantRec = ConvertTo-SsInstant $final.result.budgetValidUntil

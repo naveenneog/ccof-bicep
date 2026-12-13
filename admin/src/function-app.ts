@@ -48,7 +48,7 @@ const catalogStore = catalogContainer ? createCatalogStore(catalogContainer) : n
 // The permanent change record and the sync removal limits share the adminConfig container.
 const changeLog = catalogContainer ? createCosmosChangeLog(catalogContainer) : null;
 const limitsStore = catalogContainer ? createLimitsStore(catalogContainer) : null;
-const registry = catalogContainer ? createRegistryStore(catalogContainer) : null;
+const registry = catalogContainer ? createRegistryStore(catalogContainer, { fenced: process.env.ADMIN_ROUTING_PUBLISH_ENABLED === "true" }) : null;
 const selfService = createSelfServiceRuntime({
   env: process.env, authenticate, projects: projectStore, container: catalogContainer, registry, changeLog, credential,
   now: () => new Date(), newId: randomUUID, log: (line) => console.log(line),

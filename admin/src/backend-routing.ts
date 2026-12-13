@@ -39,7 +39,9 @@ export function registryEntryFromBody(backendId: string, body: unknown): Registe
   return doc as RegisteredBackend;
 }
 
-export function createRegistryStore(container: Container): RegistryStore {
+// The publication fence (lease documents, 409 registry_publication_in_progress) applies only with routing
+// publication on; otherwise saves behave as before the self-service release.
+export function createRegistryStore(container: Container, options: { fenced: boolean }): RegistryStore {
   const id = (backendId: string) => `backend:${backendId}`;
   const store: RegistryStore = {
     async list() {
@@ -64,6 +66,7 @@ export function createRegistryStore(container: Container): RegistryStore {
       } catch (err) { if ([409, 412, 404].includes((err as { code?: number })?.code ?? 0)) return null; throw err; }
     },
   };
+  if (!options.fenced) return store;
   const fence = createRegistryFence({
     leases: createCosmosJobStore(container), now: () => new Date(),
     readEtag: async (backendId) => (await store.read(backendId))?.etag ?? null,

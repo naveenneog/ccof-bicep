@@ -217,6 +217,18 @@ Before step 6, the gateway returns 403 `not entitled` for every user, and the re
 - New Foundry account: [FOUNDRY-ONBOARDING.md](FOUNDRY-ONBOARDING.md) and the guided Backends page in the console.
 - Self-service features (routing publish, history, Apply now) stay off unless enabled: [ADMIN-SELF-SERVICE.md](ADMIN-SELF-SERVICE.md).
 
+## Changes an existing deployment sees when it updates to this release
+
+From the release review against `main` (2026-12-13). New configuration keys are opt-in; with them absent, the
+Stage 5 and DR app settings, role assignments, Cosmos containers and network settings are the same as on `main`.
+
+| Change | Applies when | Effect |
+|---|---|---|
+| DR Front Door WAF: rule 931130 in anomaly scoring and the JSON body argument `url` excluded ([frontdoor.bicep](../../infra/dr/frontdoor.bicep), SS-11) | the DR Front Door is redeployed | The console can save backend URLs; before, the request was blocked ("The request is blocked"). The WAF is less strict for that one argument |
+| Stage 5 calls `syncfunctiontriggers` on the sync and reconciler apps | every Stage 5 apply | Registers `applyControl` when enabled. A call error other than the tolerated "code not deployed yet" error fails Stage 5 after the settings were written; rerun Stage 5 |
+| Stage 5 preview reads live app settings | every Stage 5 preview | Warns `appsettings_would_be_removed` with setting names only; read-only |
+| Admin API: blank `If-Match` on backend PUT returns 428 (was 412); routing publish returns 400 `invalid_project_id` / 409 `project_retired` | those requests | Valid requests are unchanged |
+
 ## What cannot be undone, and stop points
 
 | Action | Reversible? | Note |
