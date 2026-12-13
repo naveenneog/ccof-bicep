@@ -95,6 +95,26 @@ try {
         if ($errorText -notmatch "admin\.$($bad.key)" -or $null -ne $script:captured -or $script:diagnosticsCalls -ne 0) { throw "Malformed admin.$($bad.key) must fail before deployment: $errorText" }
     }
     $cfg.admin.Remove('resourceIds'); $cfg.admin.Remove('discoveryScopes'); $cfg.admin.Remove('backendOnboarding')
+    # Stage 5 replaces all admin app settings, so the Graph flags must come from the staged config.
+    # Default path: an existing config without the new keys deploys exactly the same admin parameters.
+    $null = Invoke-Stage5 -Cfg $cfg
+    $baselineAdmin = ($script:captured.admin | ConvertTo-Json -Depth 20 -Compress)
+    $cfg.admin.graphEnabled = $false; $cfg.admin.userNamesEnabled = $false
+    $null = Invoke-Stage5 -Cfg $cfg
+    if (($script:captured.admin | ConvertTo-Json -Depth 20 -Compress) -ne $baselineAdmin) { throw 'false Graph flags must leave Stage 5 parameters unchanged.' }
+    $cfg.admin.Remove('graphEnabled'); $cfg.admin.Remove('userNamesEnabled')
+    $null = Invoke-Stage5 -Cfg $cfg
+    foreach ($k in 'graphEnabled', 'userNamesEnabled') { if ($script:captured.admin.ContainsKey($k)) { throw "Unset admin.$k must be omitted." } }
+    $cfg.admin.graphEnabled = $true; $cfg.admin.userNamesEnabled = $true
+    $null = Invoke-Stage5 -Cfg $cfg
+    if ($script:captured.admin.graphEnabled -ne $true -or $script:captured.admin.userNamesEnabled -ne $true) { throw 'admin.graphEnabled and admin.userNamesEnabled must reach Stage 5.' }
+    $cfg.admin.graphEnabled = $false
+    $null = Invoke-Stage5 -Cfg $cfg
+    if ($script:captured.admin.ContainsKey('graphEnabled') -or $script:captured.admin.userNamesEnabled -ne $true) { throw 'Each Graph flag must be independent; false must be omitted.' }
+    $cfg.admin.userNamesEnabled = 'true'; $script:captured = $null; $script:diagnosticsCalls = 0; $errorText = $null
+    try { $null = Invoke-Stage5 -Cfg $cfg } catch { $errorText = "$_" }
+    if ($errorText -notmatch 'admin\.userNamesEnabled' -or $null -ne $script:captured -or $script:diagnosticsCalls -ne 0) { throw "A string Graph flag must fail before deployment: $errorText" }
+    $cfg.admin.Remove('graphEnabled'); $cfg.admin.Remove('userNamesEnabled')
     $script:fakeEntra.admin.appId = $null
     $script:diagnosticsCalls = 0; $script:captured = $null
     $errorText = $null

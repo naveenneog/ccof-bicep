@@ -20,6 +20,12 @@ unset/false gates add no optional ARM grant. Supply JSON booleans, not strings.
 | `admin.configurationHistory` | `ADMIN_HISTORY_ENABLED` | `true` only when opted in; otherwise absent/disabled |
 | `admin.gatewayResourceIds` | Existing `ADMIN_GATEWAY_RESOURCE_IDS` | Comma-separated full APIM IDs; both approved gateways for DR |
 | `admin.workerResourceIds` | `ADMIN_WORKER_RESOURCE_IDS` | JSON array of approved worker pairs; emitted only with `applyNow` |
+| `admin.graphEnabled` | `ADMIN_GRAPH_ENABLED` | `true` only when opted in; Graph group lookups still need the existing manual consent |
+| `admin.userNamesEnabled` | `ADMIN_USER_NAMES_ENABLED` | `true` only when opted in; `User.Read.All` consent stays a manual step |
+
+Stage 5 replaces the whole admin app-setting set on every run. Settings added by hand in the portal,
+including `ADMIN_GRAPH_ENABLED` and `ADMIN_USER_NAMES_ENABLED`, are removed; set them in the staged
+config instead.
 
 Example fragment to merge into the **existing** staged config, replacing all example IDs/names:
 

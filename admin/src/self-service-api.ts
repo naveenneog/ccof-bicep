@@ -107,10 +107,13 @@ export async function handleSelfServiceRequest(request: ApiRequest, deps: SelfSe
       if (!stored) throw new ApiError(404, "operation_not_found");
       return json(200, publicJob(stored.job));
     }
-    const [, encodedId, section, versionId, action] = projectMatch!;
+    const [, encodedId, section, encodedVersion, action] = projectMatch!;
     let projectId: string;
     try { projectId = decodeURIComponent(encodedId); } catch { throw new ApiError(400, "invalid_project_id"); }
     if (!isIdentifier(projectId)) throw new ApiError(400, "invalid_project_id");
+    // The console encodes the version segment, so "config:<hash>" arrives as "config%3A<hash>".
+    let versionId = encodedVersion;
+    if (versionId) try { versionId = decodeURIComponent(versionId); } catch { throw new ApiError(400, "invalid_version_id"); }
     if (section === "operations") {
       operation = "self_service_enqueue";
       if (versionId || method !== "POST") throw new ApiError(405, "method_not_allowed");

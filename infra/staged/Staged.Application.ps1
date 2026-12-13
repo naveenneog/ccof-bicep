@@ -85,6 +85,7 @@ function Invoke-Stage5 {
         if ($resourceIds.Count) { $admin.resourceIds = $resourceIds }
         if ($discoveryScopes.Count) { $admin.discoveryScopes = $discoveryScopes }
         if (Test-StgAdminBackendOnboarding $Cfg) { $admin.backendOnboarding = $true }
+        $admin += Get-StgAdminDirectory $Cfg
     }
     $params = @{
         tenantId = $Cfg.tenantId; location = $Cfg.location; names = $ctx.P.names; cosmosEndpoint = $s1.cosmosEndpoint

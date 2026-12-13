@@ -159,10 +159,15 @@ var adminSelfServiceSettings = union(
   (admin.?applyNow ?? false) ? { ADMIN_APPLY_ENABLED: 'true', ADMIN_WORKER_RESOURCE_IDS: string(admin.?workerResourceIds ?? []) } : {},
   (admin.?configurationHistory ?? false) ? { ADMIN_HISTORY_ENABLED: 'true' } : {}
 )
+// This resource replaces every app setting, so hand-added Graph flags must come from the staged config.
+var adminDirectorySettings = union(
+  (admin.?graphEnabled ?? false) ? { ADMIN_GRAPH_ENABLED: 'true' } : {},
+  (admin.?userNamesEnabled ?? false) ? { ADMIN_USER_NAMES_ENABLED: 'true' } : {}
+)
 resource adminSettings 'Microsoft.Web/sites/config@2024-04-01' = if (adminEnabled) {
   parent: adminSite
   name: 'appsettings'
-  properties: union(empty(adminGatewayList) ? {} : { ADMIN_GATEWAY_RESOURCE_IDS: join(adminGatewayList, ',') }, adminOnboardingSettings, adminSelfServiceSettings, {
+  properties: union(empty(adminGatewayList) ? {} : { ADMIN_GATEWAY_RESOURCE_IDS: join(adminGatewayList, ',') }, adminOnboardingSettings, adminSelfServiceSettings, adminDirectorySettings, {
     AzureWebJobsStorage__accountName: names.apps.?admin.?storageAccount ?? ''
     AzureWebJobsStorage__credential: 'managedidentity'
     APPLICATIONINSIGHTS_CONNECTION_STRING: adminInsights!.properties.ConnectionString

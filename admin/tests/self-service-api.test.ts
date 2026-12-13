@@ -122,6 +122,28 @@ test("native history permission refusals report history scope rather than operat
   assert.equal((response?.jsonBody as any).capability?.reason, "history_permission_required");
 });
 
+test("history preview and restore accept the console's percent-encoded version IDs", async () => {
+  const { deps, request } = fixture();
+  const version = `config:${"a".repeat(64)}`;
+  const seen: string[] = [];
+  Object.assign(deps, { history: {
+    capability: async () => ({ state: "available", requirements: [] }),
+    preview: async (_projectId: string, versionId: string) => { seen.push(versionId); return { versionId }; },
+    restore: async (input: { versionId: string }) => { seen.push(input.versionId); return { project: { projectId: "PROJECT" }, etag: '"v2"' }; },
+  } });
+  const path = `/api/v3/projects/PROJECT/history/${encodeURIComponent(version)}`;
+  assert.equal((await handleSelfServiceRequest(request(`${path}/preview`, "POST", {}), deps))?.status, 200);
+  const restored = await handleSelfServiceRequest(request(`${path}/restore`, "POST", { reason: payload.reason }, writeHeaders), deps);
+  assert.equal(restored?.status, 200);
+  assert.deepEqual(seen, [version, version]);
+  // Existing clients that send the raw ID keep the same contract.
+  assert.equal((await handleSelfServiceRequest(request(`/api/v3/projects/PROJECT/history/${version}/preview`, "POST", {}), deps))?.status, 200);
+  assert.deepEqual(seen, [version, version, version]);
+  assert.equal((await handleSelfServiceRequest(request("/api/v3/projects/PROJECT/history/bad%2Fid/preview", "POST", {}), deps))?.status, 400);
+  const malformed = await handleSelfServiceRequest(request("/api/v3/projects/PROJECT/history/config%E0/preview", "POST", {}), deps);
+  assert.equal(malformed?.status, 400);
+});
+
 test("a native Cosmos history query denial after preflight preserves its exact permission in the API", async () => {
   const { deps, request } = fixture();
   const scope = "/dbs/ccof/colls/adminConfig";

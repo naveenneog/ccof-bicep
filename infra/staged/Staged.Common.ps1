@@ -292,6 +292,21 @@ function Test-StgAdminBackendOnboarding {
     param($Cfg)
     return ($Cfg.admin -is [Collections.IDictionary] -and $Cfg.admin.Contains('backendOnboarding') -and $Cfg.admin.backendOnboarding -is [bool] -and $Cfg.admin.backendOnboarding)
 }
+function Get-StgAdminDirectory {
+    # Graph-backed console features whose app settings Stage 5 must write itself: its appsettings resource
+    # replaces the whole set, so hand-added ADMIN_GRAPH_ENABLED / ADMIN_USER_NAMES_ENABLED would be removed.
+    # The Graph permissions and consent stay a separate, manual tenant-admin step (Staged.Entra.ps1).
+    param($Cfg)
+    $result = @{}
+    if ($Cfg.admin -isnot [Collections.IDictionary]) { return $result }
+    foreach ($key in 'graphEnabled', 'userNamesEnabled') {
+        if ($Cfg.admin.Contains($key)) {
+            if ($Cfg.admin[$key] -isnot [bool]) { throw "stage5_admin_directory_invalid: admin.$key must be true or false." }
+            if ($Cfg.admin[$key]) { $result[$key] = $true }
+        }
+    }
+    return $result
+}
 function Get-StgAdminSelfService {
     param([Collections.IDictionary]$Cfg)
     $result = @{}

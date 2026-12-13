@@ -1,5 +1,17 @@
 # Change log
 
+## Unreleased - Admin console QA fixes
+
+- fix(admin): configuration history "Preview changes" and "Restore" returned 400
+  `invalid_version_id` for every version, because the console percent-encodes `config:<hash>` and the
+  API did not decode the path segment. The API now decodes it; a malformed escape still returns 400.
+- fix(admin): a malformed escape in the console URL hash (for example `#/projects/%E0%A4%A`) left a
+  blank page. The router now shows the "page not found" state.
+- fix(staged): Stage 5 removed hand-added `ADMIN_GRAPH_ENABLED` and `ADMIN_USER_NAMES_ENABLED`
+  because it replaces all admin app settings. New optional booleans `admin.graphEnabled` and
+  `admin.userNamesEnabled` emit them; strings are refused before any deployment. No new permission
+  is requested; Graph consent stays manual.
+
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 
 - feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run

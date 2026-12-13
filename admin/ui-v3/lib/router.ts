@@ -2,11 +2,14 @@ import { useEffect, useState } from "react";
 
 // Hash routing keeps the Functions route model: /api/console-v3 serves one document; #/path selects the page.
 export interface Route { path: string; parts: string[]; query: URLSearchParams }
-const read = (): Route => {
-  const raw = location.hash.replace(/^#/, "") || "/overview";
+const decode = (part: string) => { try { return decodeURIComponent(part); } catch { return part; } };
+// A malformed escape in a pasted or hand-edited link must not crash the console.
+export const parseRoute = (hash: string): Route => {
+  const raw = hash.replace(/^#/, "") || "/overview";
   const [path, search = ""] = raw.split("?");
-  return { path, parts: path.split("/").filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(search) };
+  return { path, parts: path.split("/").filter(Boolean).map(decode), query: new URLSearchParams(search) };
 };
+const read = (): Route => parseRoute(location.hash);
 
 export function useRoute(): Route {
   const [route, setRoute] = useState(read);
