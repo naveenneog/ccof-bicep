@@ -198,6 +198,8 @@ APIM, registry and project administration; a console editor cannot complete it a
 
 ### Console onboarding (ADR 0040, optional)
 
+Step-by-step guide with permissions, commands and error fixes: [FOUNDRY-ONBOARDING.md](FOUNDRY-ONBOARDING.md).
+
 When `admin.backendOnboarding` is `true`, the Backends page shows **Onboard Foundry account**. It
 replaces sections B (APIM backend) and the registry/descriptor steps below. Sections A (account,
 deployments, private endpoint) and C (acceptance) still apply.

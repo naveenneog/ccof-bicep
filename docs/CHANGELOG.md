@@ -1,5 +1,14 @@
 # Change log
 
+## Unreleased - Guided Foundry onboarding in the admin console
+
+- feat(admin-ui): the Backends > Onboard Foundry account page is now a guided stepper (Before you start,
+  Account details, Check, Onboard, Use it). Every failed check and every error code shows who must fix it,
+  the fix, and copyable `az` commands (Azure RBAC only; no Entra or Graph permission). A 503
+  `onboarding_misconfigured` now shows a setup guide naming the missing setting. API, settings, roles and
+  defaults are unchanged; with `admin.backendOnboarding` off the button stays hidden.
+- docs: [runbooks/FOUNDRY-ONBOARDING.md](runbooks/FOUNDRY-ONBOARDING.md) matches the in-console guide.
+
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 
 - feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run
