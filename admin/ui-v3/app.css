@@ -560,6 +560,37 @@ button.donut-legend-row.is-selected { background: var(--primary-tint); border-co
 .stepper .is-current .step-num { background: var(--primary); color: var(--on-primary); }
 .stepper .is-done .step-num { background: var(--ok-tint); color: var(--ok-ink); }
 .stepper-actions { padding-top: var(--s2); border-top: 1px solid var(--line); }
+/* Foundry onboarding guide (ADR 0040): progress strip, panels, checklist rows, copyable commands. */
+.onb-steps { display: flex; gap: var(--s2); list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+.onb-steps li { flex: 1 1 120px; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); color: var(--ink-2); font-size: var(--text-sm); font-weight: 560; }
+.onb-steps .is-current { border-color: var(--primary); color: var(--ink); background: var(--primary-tint); }
+.onb-steps .is-current .step-num { background: var(--primary); color: var(--on-primary); }
+.onb-steps .is-done .step-num { background: var(--ok-tint); color: var(--ok-ink); }
+.onb-panel { display: grid; gap: var(--s3); margin: 0; padding: var(--s4); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); min-width: 0; max-width: 1100px; }
+.onb-panel > summary, .onb-panel > legend, .onb-panel-title { font-size: var(--text-md); font-weight: 620; color: var(--ink); margin: 0; }
+.onb-panel > summary { cursor: pointer; }
+.onb-panel > legend { padding: 0 var(--s2); }
+.onb-panel-title:focus { outline: none; }
+.onb-panel-title:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+.onb-form { border-color: var(--line-strong); }
+.onb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.onb-item { display: grid; gap: var(--s1); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
+.onb-item-head { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; font-size: var(--text-sm); }
+.onb-item-row { display: flex; gap: var(--s2); align-items: center; font-size: var(--text-sm); }
+.onb-pass { padding: var(--s2) var(--s3); }
+.onb-fail { border-color: var(--danger-line); }
+.onb-warn { border-color: var(--warn-line); }
+.onb-detail { margin: 0; font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.onb-fix > summary { cursor: pointer; width: fit-content; font-size: var(--text-sm); font-weight: 560; color: var(--link); }
+.onb-fix-body { display: grid; gap: var(--s2); margin-top: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--chrome); font-size: var(--text-sm); color: var(--ink); }
+.onb-fix-body p { margin: 0; }
+.onb-legacy { display: grid; gap: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.onb-legacy > summary { cursor: pointer; width: fit-content; color: var(--muted); }
+.onb-cmd { display: grid; gap: 2px; min-width: 0; }
+.onb-cmd-row { display: flex; gap: var(--s2); align-items: flex-start; min-width: 0; }
+.onb-code { flex: 1 1 auto; margin: 0; min-width: 0; background: var(--surface); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.onb-next { margin: 0; }
 .group-rows { display: grid; gap: var(--s3); }
 .group-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); align-items: end; }
 .reprice { background: var(--surface); }
@@ -594,6 +625,10 @@ button.donut-legend-row.is-selected { background: var(--primary-tint); border-co
   .hbars li { grid-template-columns: minmax(0, 7rem) minmax(0, 1fr) auto; }
   .facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .family-split { grid-template-columns: minmax(0, 1fr); }
+  .onb-steps li { flex: 1 1 auto; padding: var(--s1) var(--s2); }
+  .onb-steps li:not(.is-current) > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .onb-panel { padding: var(--s3); }
+  .onb-cmd-row { flex-direction: column; align-items: stretch; }
 }
 @media (max-width: 420px) {
   .topbar .segmented .segment { padding: 0 6px; }
