@@ -2,6 +2,12 @@
 
 ## Unreleased - InfySim production rehearsal fixes (2026-12-13)
 
+- fix(manual): `Invoke-SelfServiceAcceptance.ps1` read the admin host from the top level of
+  `az functionapp show`, which is empty for Flex Consumption apps, so it called `https:///api/v3/...` and
+  reported `console-v3/config=0`. It now reads `properties.defaultHostName` and falls back to the top level
+  (tested both shapes). The Azure CLI client (`04b07795-8ddb-461a-bbee-02f9e1bf7b46`) must be in
+  `admin.extraAllowedClientIds` (Stage 5) for the admin API checks; otherwise every call answers 403
+  `oauth_client_denied`. Upgrade impact: none (read-only manual check script).
 - docs(staged): the `Invoke-StagedPipeline.ps1` example no longer runs `pwsh -File … -Stages 0,1,2,3`.
   Through `-File` the list arrives as one string. `0,1` binds as stage 1 alone, and `1,2` as 12, which is
   refused. A test now refuses any documented `pwsh -File` with a comma list. Upgrade impact: none (documentation).

@@ -88,4 +88,11 @@ function ConvertFrom-SsTraceRow {
         runId = "$($line.runId)"; outcome = "$($line.outcome)"; finishedAt = $line.finishedAt; validUntil = $line.validUntil }
 }
 
-Export-ModuleMember -Function Get-SsAcceptanceVerdict, ConvertFrom-SsTraceRow, ConvertTo-SsInstant
+# az functionapp show returns Flex Consumption values under properties; other plans at the top level.
+function Get-SsSiteHost {
+    param($Site)
+    if ($Site.properties -and $Site.properties.defaultHostName) { return "$($Site.properties.defaultHostName)" }
+    return "$($Site.defaultHostName)"
+}
+
+Export-ModuleMember -Function Get-SsAcceptanceVerdict, ConvertFrom-SsTraceRow, ConvertTo-SsInstant, Get-SsSiteHost

@@ -73,4 +73,7 @@ foreach ($case in $cases.Keys) {
 $row = ConvertFrom-SsTraceRow ([pscustomobject]@{ TimeGenerated = 't'; AppRoleName = 'p-sync'; OperationName = 'applyControl'; Message = '{"schema":"ccof.sync.run.v1","runId":"r","outcome":"succeeded","finishedAt":"2026-12-11T10:00:30.9Z"}' })
 Assert ($row.function -ceq 'applyControl' -and $row.runId -ceq 'r') 'A run line must map to a receipt candidate.'
 Assert ($null -eq (ConvertFrom-SsTraceRow ([pscustomobject]@{ Message = 'Executing Functions.applyControl' }))) 'Host lines are not receipts.'
+# az functionapp show returns Flex Consumption values under properties (InfySim 2026-12-13: empty host, https:///api/...).
+Assert ((Get-SsSiteHost @{ name = 'x'; properties = @{ defaultHostName = 'flex.azurewebsites.net' } }) -ceq 'flex.azurewebsites.net') 'Flex sites carry defaultHostName under properties.'
+Assert ((Get-SsSiteHost @{ name = 'x'; defaultHostName = 'dedicated.azurewebsites.net' }) -ceq 'dedicated.azurewebsites.net') 'Other plans keep defaultHostName at the top level.'
 Write-Host "PASS: self-service acceptance verdicts ($($base.Count) checks; $($cases.Count) single-fault cases)."
