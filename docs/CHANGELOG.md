@@ -1,5 +1,14 @@
 # Change log
 
+## Unreleased - InfySim production rehearsal fixes (2026-12-13)
+
+- docs(staged): the `Invoke-StagedPipeline.ps1` example no longer runs `pwsh -File … -Stages 0,1,2,3`.
+  Through `-File` the list arrives as one string. `0,1` binds as stage 1 alone, and `1,2` as 12, which is
+  refused. A test now refuses any documented `pwsh -File` with a comma list. Upgrade impact: none (documentation).
+- fix(staged): with `sharedResourceGroup: true`, Stage 0 no longer warns that "Stage 1 refuses a non-empty
+  RG". It says Stage 1 runs a guarded what-if instead. Without `sharedResourceGroup` the warning text is
+  unchanged (tested). Upgrade impact: none (message text only, no Azure call changed).
+
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 
 - feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run

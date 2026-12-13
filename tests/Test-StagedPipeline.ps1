@@ -79,4 +79,11 @@ try {
     Assert-Contract (@($script:azCalls | Where-Object { $_ -match 'storage blob upload' -and $_ -match '--name prod/dr/(cosmos-capacity|frontdoor-state)\.json' }).Count -eq 2) "Push must upload the DR standby state files. calls: $($script:azCalls -join ' | ')"
 } finally { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 
+# Through `pwsh -File <script>`, an argument `-Stages 0,1` arrives as the string '0,1', which binds to [int[]] as 1 (',' is read as a
+# thousands separator), so only stage 1 runs. No documented command may pass a comma list through -File.
+$docs = @(Get-ChildItem -LiteralPath $root -Recurse -File -Include *.md, *.ps1, *.yml -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '[\\/](node_modules|\.git|\.env\.public-test-scratch)[\\/]' })
+$commaViaFile = @(foreach ($f in $docs) { Select-String -LiteralPath $f.FullName -Pattern 'pwsh\b[^\r\n]*-File\s+\S+\.ps1[^\r\n]*\s-(Stages|Stage|Phase)\s+[^\s,]+,' | ForEach-Object { "$($f.Name):$($_.LineNumber)" } })
+Assert-Contract ($commaViaFile.Count -eq 0) "Comma lists through pwsh -File bind to one wrong value; use a pwsh step or -Command: $($commaViaFile -join ', ')"
+
 Write-Host "Staged pipeline: $passed checks passed (resume, rerun on change, preview, blob checkpoint). No Azure calls."

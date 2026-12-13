@@ -329,6 +329,10 @@ $s0err = $null; try { $null = Get-StgStage0Entra $cfg4 } catch { $s0err = "$_" }
 Assert-Contract ($script:s4graph -contains 'me?$select=id,userPrincipalName' -and $s0err -match 'AADSTS53003') 'Stage 0 without deferral must keep its Graph checks.'
 $stage0Src = (Get-Command Invoke-Stage0).Definition
 Assert-Contract ($stage0Src -notmatch 'Get-StgGraph' -and $stage0Src -match 'Get-StgStage0Entra') 'Stage 0 must reach Graph only through Get-StgStage0Entra.'
+# Stage 0's non-empty-RG notice: unchanged default; with sharedResourceGroup it must not claim Stage 1 will refuse the RG.
+Assert-Contract ((Get-StgStage0RgNotice @{ resourceGroup = 'rg-x' } 4) -ceq 'WARNING: rg-x holds 4 resources and no Stage 1 state exists here; Stage 1 refuses a non-empty RG.') 'Without sharedResourceGroup the Stage 0 warning must stay unchanged.'
+$sharedNotice = Get-StgStage0RgNotice @{ resourceGroup = 'rg-x'; sharedResourceGroup = $true } 4
+Assert-Contract ($sharedNotice -notmatch 'refuses' -and $sharedNotice -match 'guarded what-if') "With sharedResourceGroup true Stage 0 must describe the guarded what-if, not a refusal. got: $sharedNotice"
 # The final Entra step: exact commands for the customer's Entra admin, from the recorded state, after Stage 7.
 $s1Defer = @{ principals = @{ sync = 'p-sync'; admin = 'p-admin'; resolver = 'p-res'; reconciler = 'p-rec' }; names = @{ apps = @{ admin = @{ functionApp = 'lab-admin' } } } }
 $steps = @(Get-StgDeferredEntraSteps -Cfg $cfgDefer -Stage1 $s1Defer -Stage4 $d)

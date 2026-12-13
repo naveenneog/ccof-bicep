@@ -14,7 +14,9 @@
     (--auth-mode login): the pipeline identity needs Storage Blob Data Contributor on the container.
 
 .EXAMPLE
-    pwsh -File infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath config/staged.config.json -Stages 0,1,2,3 -Apply `
+    # From a pwsh prompt or a `shell: pwsh` step. Do not pass -Stages 0,1 through `pwsh -File`: the list
+    # arrives as one string and binds as a single stage. Outside pwsh, use pwsh -Command "<this line>".
+    ./infra/staged/Invoke-StagedPipeline.ps1 -ConfigPath config/staged.config.json -Stages 0,1,2,3 -Apply `
         -StateUrl https://ccofstate.blob.core.windows.net/staged-state/prod-a
 #>
 [CmdletBinding()]
