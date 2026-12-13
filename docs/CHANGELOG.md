@@ -7,6 +7,9 @@
   the fix, and copyable `az` commands (Azure RBAC only; no Entra or Graph permission). A 503
   `onboarding_misconfigured` now shows a setup guide naming the missing setting. API, settings, roles and
   defaults are unchanged; with `admin.backendOnboarding` off the button stays hidden.
+- feat(admin-ui): APIM write fixes recommend the Stage 3-managed CCOF admin routing publisher role (rerun
+  Stage 3 first, `az` lookup-and-assign as fallback). CCOF APIM Backend Writer is shown only as a collapsed
+  legacy alternative.
 - docs: [runbooks/FOUNDRY-ONBOARDING.md](runbooks/FOUNDRY-ONBOARDING.md) matches the in-console guide.
 
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)

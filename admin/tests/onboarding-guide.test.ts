@@ -94,6 +94,16 @@ test("a read failure on one APIM row points at the admin identity's APIM read ro
   assert.ok(!isReadFailure("Grant Cognitive Services User on the account to apim-cus's identity x."));
 });
 
+test("APIM write fix: Stage 3 routing publisher first, az fallback, Backend Writer only as legacy", () => {
+  const apim = errorGuide({ status: 502, code: "onboarding_incomplete", problems: [`failedStep:apim:${APIM_B}`, "upstreamStatus:403", "missingAction:Microsoft.ApiManagement/service/backends/write"] }, ctx)!;
+  assert.match(apim.fix, /CCOF admin routing publisher/);
+  assert.match(apim.fix, /admin\.gatewayResourceIds/);
+  assert.match(apim.commands[0].text, /Invoke-StagedDeployment\.ps1 -Stage 3/);
+  assert.match(apim.commands.map((c) => c.text).join("\n"), /starts_with\(roleName, 'CCOF admin routing publisher'\)/);
+  assert.doesNotMatch(apim.fix + apim.commands.map((c) => c.label + c.text).join("\n"), /Backend Writer/);
+  assert.match(apim.legacy!.commands.map((c) => c.text).join("\n"), /--role "CCOF APIM Backend Writer" --scope "[^"]*apim-cus"/);
+});
+
 test("refusals map to their fix: missing APIM write, scope, settings and console role", () => {
   const apim = errorGuide({ status: 502, code: "onboarding_incomplete", problems: [`failedStep:apim:${APIM_B}`, "upstreamStatus:403", "missingAction:Microsoft.ApiManagement/service/backends/write"] }, ctx)!;
   assert.match(apim.fix, /Microsoft\.ApiManagement\/service\/backends\/write/);

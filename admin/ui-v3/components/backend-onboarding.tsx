@@ -57,6 +57,13 @@ export function GuideFixView({ fix, open, label = "How to fix" }: { fix: GuideFi
         <p><strong>Who:</strong> {fix.who}</p>
         <p>{fix.fix}</p>
         {fix.commands.map((c, i) => <CopyCommand key={i} command={c} />)}
+        {fix.legacy && (
+          <details className="onb-legacy">
+            <summary>Legacy alternative</summary>
+            <p>{fix.legacy.note}</p>
+            {fix.legacy.commands.map((c, i) => <CopyCommand key={i} command={c} />)}
+          </details>
+        )}
       </div>
     </details>
   );

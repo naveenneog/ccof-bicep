@@ -585,6 +585,8 @@ button.donut-legend-row.is-selected { background: var(--primary-tint); border-co
 .onb-fix > summary { cursor: pointer; width: fit-content; font-size: var(--text-sm); font-weight: 560; color: var(--link); }
 .onb-fix-body { display: grid; gap: var(--s2); margin-top: var(--s2); padding: var(--s3); border-radius: var(--r-md); background: var(--chrome); font-size: var(--text-sm); color: var(--ink); }
 .onb-fix-body p { margin: 0; }
+.onb-legacy { display: grid; gap: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--line); }
+.onb-legacy > summary { cursor: pointer; width: fit-content; color: var(--muted); }
 .onb-cmd { display: grid; gap: 2px; min-width: 0; }
 .onb-cmd-row { display: flex; gap: var(--s2); align-items: flex-start; min-width: 0; }
 .onb-code { flex: 1 1 auto; margin: 0; min-width: 0; background: var(--surface); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }

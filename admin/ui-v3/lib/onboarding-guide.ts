@@ -4,7 +4,8 @@
 // facts are cited in docs/runbooks/FOUNDRY-ONBOARDING.md.
 
 export interface GuideCommand { label: string; text: string }
-export interface GuideFix { title: string; who: string; fix: string; commands: GuideCommand[] }
+export interface GuideLegacy { note: string; commands: GuideCommand[] }
+export interface GuideFix { title: string; who: string; fix: string; commands: GuideCommand[]; legacy?: GuideLegacy }
 export interface GuideContext { accountId: string; targets: string[]; discoveryScopes: string[]; resourceIds: string[] }
 export interface GuideCheck { id: string; status: "pass" | "warn" | "fail"; detail: string }
 export interface Prerequisite extends GuideFix { id: string; status: "pass" | "fail" | "check"; detail: string }
@@ -48,17 +49,29 @@ function readerCommands(ctx: GuideContext): GuideCommand[] {
   }];
 }
 
+// Stage 3 assigns the routing publisher role (admin-routing-grant.bicep), so rerunning it comes first;
+// the az commands are a fallback. The role name carries a per-APIM suffix (admin-routing-role.bicep).
 function apimWriterCommands(apimIds: string[]): GuideCommand[] {
-  return [ADMIN_PRINCIPAL,
-    ...apimIds.map((apim) => ({ label: `See the admin identity's roles on ${nameOf(apim)}`, text: `az role assignment list --assignee $admin --scope ${q(apim)} --query "[].roleDefinitionName" -o tsv` })),
+  return [...STAGE3, ADMIN_PRINCIPAL,
+    ...apimIds.map((apim) => ({ label: `Fallback: see the admin identity's roles on ${nameOf(apim)}`, text: `az role assignment list --assignee $admin --scope ${q(apim)} --query "[].roleDefinitionName" -o tsv` })),
     ...apimIds.map((apim) => ({
-      label: `Without the routing publisher role: grant the CCOF APIM Backend Writer custom role on ${nameOf(apim)} (ADMIN-OPERATIONS section 7)`,
-      text: `az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role "CCOF APIM Backend Writer" --scope ${q(apim)}`,
+      label: `Fallback: assign the CCOF admin routing publisher role on ${nameOf(apim)} (the definition must exist; see ADMIN-SELF-SERVICE)`,
+      text: `$role = az role definition list --custom-role-only true --scope ${q(apim)} --query "[?starts_with(roleName, 'CCOF admin routing publisher')].name | [0]" -o tsv\naz role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role $role --scope ${q(apim)}`,
     }))];
 }
 
-const ADMIN_APIM_WHO = "Azure role owner on each APIM: the admin app's managed identity needs Microsoft.ApiManagement/service/read, backends/read and backends/write.";
-const APIM_ROLE_FIX = "Give the admin app's identity the CCOF admin routing publisher role on this APIM (Stage 3 assigns it to every APIM in admin.gatewayResourceIds once the role definition exists), or the CCOF APIM Backend Writer custom role. Allow a few minutes for Azure RBAC to apply, then run Check again.";
+function apimWriterLegacy(apimIds: string[]): GuideLegacy {
+  return {
+    note: "Older deployments may use the manual CCOF APIM Backend Writer custom role (ADMIN-OPERATIONS section 7) instead. Use it only if that role already exists there.",
+    commands: apimIds.map((apim) => ({
+      label: `Legacy: grant CCOF APIM Backend Writer on ${nameOf(apim)}`,
+      text: `az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role "CCOF APIM Backend Writer" --scope ${q(apim)}`,
+    })),
+  };
+}
+
+const ADMIN_APIM_WHO = "Deployment owner: the admin app's managed identity needs the CCOF admin routing publisher role on each APIM (APIM read, backends read and write).";
+const APIM_ROLE_FIX = "The admin app's identity needs the CCOF admin routing publisher role on this APIM. Stage 3 assigns it on every APIM listed in admin.gatewayResourceIds once the role definition exists (infra/staged/admin-routing-role.bicep, one-time setup). List every regional APIM there and rerun Stage 3; under DR, also run the standby Grants phase. The az commands are a fallback. Allow a few minutes for Azure RBAC to apply, then run Check again.";
 
 export function isReadFailure(detail: string): boolean { return detail.startsWith(READ_FAILURE); }
 
@@ -80,12 +93,12 @@ export function checkGuide(check: GuideCheck, ctx: GuideContext): GuideFix | nul
       const apim = check.id.slice(6);
       return { title, who: `Azure role owner: the admin app's managed identity must read ${nameOf(apim)} and the account's role assignments.`,
         fix: `The console could not read ${nameOf(apim)} or the account's role assignments. ${APIM_ROLE_FIX} Also confirm Reader on the account.`,
-        commands: [...apimWriterCommands([apim]), readerCommands(ctx)[1]] };
+        commands: [...apimWriterCommands([apim]), readerCommands(ctx)[1]], legacy: apimWriterLegacy([apim]) };
     }
     if (check.id === "id_free") {
       return { title, who: "Platform team: admin identity APIM read role on each APIM, and the Stage 3 Cosmos role on the backends container.",
         fix: `The console could not read the APIM backends or the backend registry. ${APIM_ROLE_FIX} If admin.backendOnboarding was turned on after Stage 3 last ran, rerun Stage 3 so the admin identity can write the Cosmos backends container.`,
-        commands: [...apimWriterCommands(ctx.targets), ...STAGE3] };
+        commands: apimWriterCommands(ctx.targets), legacy: apimWriterLegacy(ctx.targets) };
     }
     return { title, who: "Azure role owner on the account, its resource group or subscription: grant the admin app's managed identity Reader.",
       fix: "The admin app's managed identity cannot read the account. Grant it Reader on the account (or on the resource group or subscription that holds new accounts). Under DR, grant both regional admin apps. Allow a few minutes for Azure RBAC to apply, then run Check again.",
@@ -174,7 +187,7 @@ export function errorGuide(err: { status: number; code: string; problems?: strin
       if (apim && denied) {
         return { title: `APIM write refused on ${nameOf(apim)}`, who: ADMIN_APIM_WHO,
           fix: `The admin identity is missing Microsoft.ApiManagement/service/backends/write on ${nameOf(apim)}. ${APIM_ROLE_FIX.replace("run Check again", "run Onboard again")} Steps already done are kept; rerun Onboard with the same values to finish.`,
-          commands: apimWriterCommands([apim]) };
+          commands: apimWriterCommands([apim]), legacy: apimWriterLegacy([apim]) };
       }
       return { title: "Onboarding stopped part way", who: "Console editor.", fix: `Failed step: ${step || "unknown"}. Steps already done are kept. Run Onboard again with the same values to finish the rest.`, commands: [] };
     }
@@ -196,7 +209,7 @@ export function prerequisites(info: { canWrite: boolean; targets: string[]; disc
     { id: "admin_roles", title: "Admin app's Azure roles", status: "check",
       detail: "Checked by Check: Reader on the account (or its resource group or subscription) and APIM backend write on each APIM.",
       who: ADMIN_APIM_WHO, fix: `Grant once per deployment, to both regional admin apps under DR. ${APIM_ROLE_FIX}`,
-      commands: [...readerCommands(ctx), ...apimWriterCommands(info.targets).slice(1)] },
+      commands: [...STAGE3, ...readerCommands(ctx), ...apimWriterCommands(info.targets).slice(STAGE3.length + 1)], legacy: apimWriterLegacy(info.targets) },
     { id: "account_ready", title: "Account ready in Azure", status: "check",
       detail: "Checked by Check: model deployments Succeeded, private endpoint approved, and Cognitive Services User for each APIM identity.",
       who: "Foundry account and network owners.", fix: "Create the Claude deployments, approve the private endpoint from each regional APIM subnet, and grant each APIM's managed identity Cognitive Services User on the account.",

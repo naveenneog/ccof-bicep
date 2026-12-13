@@ -23,29 +23,49 @@ resources, or an existing console app role.
 | Admin app managed identity | Cosmos data role on the `backends` container (Stage 3, only when `admin.backendOnboarding` is true) | Cosmos account | `infra/staged/stage3-grants.bicep:38,181,186` |
 | Each APIM managed identity | `Cognitive Services User` or `Azure AI User`, at the account or above it | The Foundry account | `admin/src/backend-onboarding.ts:70,206-224` |
 
-For the APIM permissions, use one of these two roles:
+**APIM role: CCOF admin routing publisher (recommended).** It grants APIM read, backends read and
+backends write (`infra/staged/admin-routing-role.bicep`), and Publish routing needs it too.
 
-- **CCOF admin routing publisher** (`infra/staged/admin-routing-role.bicep`). The permission owner
-  creates the definition once per APIM (see ADMIN-SELF-SERVICE.md). Stage 3 then assigns it on every
-  APIM in `admin.gatewayResourceIds` (`infra/staged/stage3-grants.bicep:104-111`). This role is also
-  needed for Publish routing.
-- **CCOF APIM Backend Writer**: a manual custom role with the same three APIM actions
-  (ADMIN-OPERATIONS.md section 7).
+- The permission owner creates the role definition once per APIM (ADMIN-SELF-SERVICE.md).
+- Stage 3 assigns it to the admin identity on every APIM in `admin.gatewayResourceIds`
+  (`infra/staged/admin-routing-grant.bicep`, called from `infra/staged/stage3-grants.bicep:104-111`).
+- If an APIM is missing the role, list every regional APIM in `admin.gatewayResourceIds`, then
+  preview and apply Stage 3. Under DR, also run the standby Grants phase.
 
-Under DR, each region has its own admin app and managed identity. Grant both.
+```powershell
+pwsh -NoProfile -File .\infra\staged\Invoke-StagedDeployment.ps1 -Stage 3 -ConfigPath .\.env.staged\staged.config.json          # preview
+pwsh -NoProfile -File .\infra\staged\Invoke-StagedDeployment.ps1 -Stage 3 -ConfigPath .\.env.staged\staged.config.json -Apply   # after review
+pwsh -NoProfile -File .\infra\dr\Invoke-DrStandby.ps1 -Phase Grants -ConfigPath .\.env.dr\dr.config.json                        # DR, preview first
+```
+
+Under DR, each region has its own admin app and managed identity. Both need the grants.
+
+The `az` commands below are a fallback for when Stage 3 cannot be run. The role name carries a
+per-APIM suffix, so the command looks the role up first.
 
 ```powershell
 # Admin app identity (repeat for each region's admin app)
 $admin = az functionapp identity show -g "<admin resource group>" -n "<admin function app>" --query principalId -o tsv
 az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role "Reader" --scope "<account, resource group or subscription ID>"
 az role assignment list --assignee $admin --scope "<APIM resource ID>" --query "[].roleDefinitionName" -o tsv
-# Only if neither APIM role is assigned (manual role from ADMIN-OPERATIONS.md section 7):
-az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role "CCOF APIM Backend Writer" --scope "<APIM resource ID>"
+$role = az role definition list --custom-role-only true --scope "<APIM resource ID>" --query "[?starts_with(roleName, 'CCOF admin routing publisher')].name | [0]" -o tsv
+az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role $role --scope "<APIM resource ID>"
 
 # Each APIM identity on the account
 $apim = az resource show --ids "<APIM resource ID>" --query identity.principalId -o tsv
 az role assignment create --assignee-object-id $apim --assignee-principal-type ServicePrincipal --role "Cognitive Services User" --scope "<Foundry account resource ID>"
 ```
+
+<details><summary>Legacy alternative: CCOF APIM Backend Writer</summary>
+
+Older deployments may have the manual custom role "CCOF APIM Backend Writer" (ADMIN-OPERATIONS.md
+section 7). It has the same three APIM actions. Use it only if that role already exists there:
+
+```powershell
+az role assignment create --assignee-object-id $admin --assignee-principal-type ServicePrincipal --role "CCOF APIM Backend Writer" --scope "<APIM resource ID>"
+```
+
+</details>
 
 Role assignments take a few minutes to apply. Run Check again after that.
 
@@ -138,7 +158,7 @@ run and changes nothing that already exists (`admin/src/backend-onboarding.ts:29
 | `422 preflight_failed` | A Check row failed | Fix the row, then run Check again |
 | `409 backend_id_conflict` | The ID belongs to another endpoint | Choose another backend ID |
 | `422 invalid_onboarding_request` | Invalid values (for example `backendId:reserved`) | Correct the named field |
-| `502 onboarding_incomplete` with `missingAction:Microsoft.ApiManagement/service/backends/write` | The admin identity cannot write that APIM (L344-354) | Grant the APIM role on that APIM, then run Onboard again with the same values |
+| `502 onboarding_incomplete` with `missingAction:Microsoft.ApiManagement/service/backends/write` | The admin identity cannot write that APIM (L344-354) | Rerun Stage 3 so the routing publisher role is assigned on that APIM (fallback: the `az` commands above), then run Onboard again with the same values |
 | `503 backend_registry_not_configured` | No registry (`ADMIN_CONFIG_CONTAINER`, `admin/src/function-app.ts:45-51`) | Rerun Stage 3 and Stage 5 |
 | `503 onboarding_misconfigured` | A setting is missing (`setting:<NAME>`) | Set the staged key and rerun Stage 5 |
 
