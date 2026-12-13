@@ -1,5 +1,7 @@
 # Build the DR standby region (region B) in Azure Cloud Shell
 
+> **Superseded for code updates (2026-12-13):** use [UPDATE.md](UPDATE.md) — one build and one update command for every app in both regions, public or private. For a code-only change in region B, `Update-Ccof.ps1 -DrConfigPath` updates region B and proves its timer fences and settings are unchanged. This page is kept for reference and still works.
+
 **For:** an operator who finished the single-region deployment ([Deploy CCOF step by step](DEPLOY-STEP-BY-STEP.md))
 and wants to build the second-region ("region B") copy of the CCOF services with the staged DR driver.
 **Time:** depends on approvals, network preparation, and Azure operations.

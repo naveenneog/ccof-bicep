@@ -1,5 +1,7 @@
 # Configurable staged deployment
 
+> **Superseded for code updates (2026-12-13):** use [UPDATE.md](UPDATE.md) — one build and one update command for every app in both regions, public or private. Do not rerun Stages 5-7 only to ship code: Stage 5 rewrites app settings. This page is kept for reference and still works.
+
 Customer-facing procedures: [deployment](DEPLOYMENT-RUNBOOK.md),
 [admin operations and additional Foundry backends](ADMIN-OPERATIONS.md),
 [user and Intune onboarding](USER-ONBOARDING.md). This page is the driver reference; the

@@ -36,6 +36,15 @@ on:
         description: 'Apply (false = preview the next pending stage only)'
         type: boolean
         default: false
+      update_only:
+        description: 'Code update only (docs/runbooks/UPDATE.md): build one release, preview, apply after <env>-gate-update; skips Stages 0-7 and DR'
+        type: boolean
+        default: false
+      update_access:
+        description: 'Code update reach: Private (runner inside the VNet) or Public'
+        type: choice
+        options: [Private, Public]
+        default: Private
 
 permissions:
   contents: read
@@ -51,6 +60,7 @@ env:
 
 jobs:
   preflight:
+    if: ${{ !inputs.update_only }}
     name: Stage 0 (read-only checks)
     runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
     environment: ${{ inputs.environment }}-preview
@@ -222,3 +232,69 @@ jobs:
             '```powershell',
             "pwsh -File infra/staged/Invoke-StagedDeployment.ps1 -Stage 8 -ConfigPath $env:CONFIG -Apply",
             '```') | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  # One-command code update (docs/runbooks/UPDATE.md), only with update_only: build one release from this commit,
+  # preview it, then apply that same release after the <env>-gate-update approval. Never runs a stage or DR phase
+  # (Stage 5 rewrites app settings); app settings and region B timer fences are verified unchanged.
+  # Private: CCOF_RUNS_ON must be a self-hosted runner inside the VNet (private endpoints, private DNS).
+  update-preview:
+    if: inputs.update_only
+    name: Code update (build and preview)
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    environment: ${{ inputs.environment }}-preview
+    env:
+      DR_CONFIG: ${{ inputs.dr_config_path }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - name: Build and preview
+        shell: pwsh
+        run: |
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}'
+          $u = @{ ConfigPath = $env:CONFIG; StateDirectory = $env:STATE_DIR; Access = '${{ inputs.update_access }}'; ReleaseRoot = "$env:GITHUB_WORKSPACE/.ccof-releases" }
+          if ($env:DR_CONFIG) {
+            $dr = Get-Content -Raw $env:DR_CONFIG | ConvertFrom-Json
+            $standby = [IO.Path]::GetFullPath((Join-Path (Split-Path $env:DR_CONFIG -Parent) $dr.standby.stateDirectory))
+            ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+            $u.DrConfigPath = $env:DR_CONFIG
+          }
+          pwsh -NoProfile -File infra/update/Build-CcofRelease.ps1 -ConfigPath $env:CONFIG -OutputRoot $u.ReleaseRoot
+          if ($LASTEXITCODE) { throw "Build-CcofRelease failed (exit $LASTEXITCODE)" }
+          ./infra/update/Update-Ccof.ps1 @u
+          if ($LASTEXITCODE) { throw "Update-Ccof preview refused (exit $LASTEXITCODE)" }
+      - uses: actions/upload-artifact@v4
+        with: { name: ccof-release, path: .ccof-releases/, include-hidden-files: true, retention-days: 30 }
+
+  update:
+    if: inputs.update_only && inputs.apply
+    name: Code update (apply the previewed release)
+    needs: update-preview
+    runs-on: ${{ fromJSON(vars.CCOF_RUNS_ON || '"ubuntu-latest"') }}
+    # Approver reads the update-preview table (apps, method, fences) before this job starts.
+    environment: ${{ inputs.environment }}-gate-update
+    env:
+      DR_CONFIG: ${{ inputs.dr_config_path }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: ccof-release, path: .ccof-releases/ }
+      - uses: azure/login@v2
+        with: { client-id: '${{ vars.AZURE_CLIENT_ID }}', tenant-id: '${{ vars.AZURE_TENANT_ID }}', subscription-id: '${{ vars.AZURE_SUBSCRIPTION_ID }}' }
+      - name: Apply
+        shell: pwsh
+        run: |
+          ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $env:STATE_DIR -StateUrl '${{ vars.CCOF_STATE_URL }}'
+          $u = @{ ConfigPath = $env:CONFIG; StateDirectory = $env:STATE_DIR; Access = '${{ inputs.update_access }}'; ReleaseRoot = "$env:GITHUB_WORKSPACE/.ccof-releases" }
+          if ($env:DR_CONFIG) {
+            $dr = Get-Content -Raw $env:DR_CONFIG | ConvertFrom-Json
+            $standby = [IO.Path]::GetFullPath((Join-Path (Split-Path $env:DR_CONFIG -Parent) $dr.standby.stateDirectory))
+            ./infra/staged/Invoke-StagedPipeline.ps1 -SyncOnly pull -StateDirectory $standby -StateUrl '${{ vars.CCOF_STATE_URL }}/dr'
+            $u.DrConfigPath = $env:DR_CONFIG
+          }
+          ./infra/update/Update-Ccof.ps1 @u -Apply
+          if ($LASTEXITCODE) { throw "Update-Ccof failed (exit $LASTEXITCODE); see the table, then docs/runbooks/UPDATE.md (rollback)" }

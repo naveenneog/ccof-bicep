@@ -1,5 +1,7 @@
 # CI/CD with the Entra grants last
 
+> **Code-only updates:** run the templates with `update_only: true` (GitHub) or `updateOnly: true` (Azure DevOps); see [UPDATE.md](runbooks/UPDATE.md) Path C. Defaults are unchanged.
+
 **Verdict: feasible.** With `entra.deferGrants: true`, a pipeline identity that has no Microsoft Graph
 permission and no Entra role runs Stages 0-7 and DR region B. No stage stops for Entra. The admin
 consent, app role assignments and Graph permission grants become one final step, run by the customer's

@@ -1,5 +1,28 @@
 # Change log
 
+## Unreleased - One-command code update (feat/single-update)
+
+- feat(update): `infra/update/Build-CcofRelease.ps1` builds every app package (resolver, sync, reconciler with
+  the configuration's rate card, admin) from the current commit into `.ccof-releases/<version>/` with
+  `manifest.json` (commit, Node version, SHA-256 and size per zip). It refuses a dirty tree and never deploys.
+- feat(update): `infra/update/Update-Ccof.ps1` deploys a release to every Function App in the stage state and
+  the DR state. It is preview by default. Per app it runs OneDeploy, trigger sync and a readback (deployment
+  record, host Running, functions listed). It proves app settings unchanged (hash comparison; values never
+  printed) and region B timer fences kept.
+  - `-Access Public` deploys directly. `-Access Private` deploys through the private endpoint from inside the VNet.
+  - `-TemporaryPublicAccess` is an opt-in fallback: caller IP only, exact original restored in `finally` and
+    read back, exit 3 on mismatch.
+  - `-Rollback` redeploys the previous release from `history.json`.
+  - All apps are checked before the first change.
+  - See [UPDATE.md](runbooks/UPDATE.md) and [ADR 0043](adr/0043-one-command-code-update.md).
+- feat(cicd): opt-in `update_only` (GitHub Actions) and `updateOnly` (Azure DevOps) runs: build, preview, then
+  apply after the `<env>-gate-update` or `ccof-<env>-update` approval. Default runs are unchanged
+  (compile-time insertion in Azure DevOps; GitHub skips the stage jobs only when `update_only` is set).
+- docs: older multi-step update pages are marked superseded and link to UPDATE.md; nothing was deleted.
+- test: `tests/Test-CcofUpdate.ps1` (offline, stubbed az) covers discovery, preview without mutation, restore
+  in `finally` after a failed deploy, rollback and dirty-tree refusal. `tests/Test-CicdTemplates.ps1` now also
+  asserts the default runs are unchanged and the update is gated.
+
 ## Unreleased - CI/CD with Entra grants last (entra.deferGrants)
 
 - feat(staged): `entra.deferGrants: true` lets a CI/CD identity with no Microsoft Graph permission run

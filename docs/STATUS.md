@@ -1,5 +1,21 @@
 # Current work
 
+## One-command code update (branch feat/single-update)
+
+**Packet:** SINGLE-UPDATE ([UPDATE.md](runbooks/UPDATE.md), [ADR 0043](adr/0043-one-command-code-update.md)).
+
+Acceptance:
+- One build command produces a verified release.
+- One update command deploys it to every app in both regions, preview by default:
+  - public apps directly
+  - private apps from inside the VNet (or opt-in temporary caller-IP access restored in `finally`)
+- Settings and DR fences are proven unchanged.
+- `-Rollback` works.
+- CI/CD runs are opt-in and gated.
+- Default CI runs are unchanged.
+
+Proof: `pwsh tests/Test-CcofUpdate.ps1`, `pwsh tests/Test-CicdTemplates.ps1`, and `pwsh scripts/run-tests.ps1` with an isolated logged-out
+`AZURE_CONFIG_DIR`. Not merged.
 ## CI/CD with the Entra grants last (branch feat/cicd-entra-last)
 
 **Packet:** CICD-ENTRA-LAST ([CICD-ENTRA-LAST.md](CICD-ENTRA-LAST.md)). Acceptance: with ntra.deferGrants: true

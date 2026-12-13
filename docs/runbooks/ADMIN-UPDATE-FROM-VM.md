@@ -1,5 +1,7 @@
 # Admin console updates and fix patches from a VM
 
+> **Superseded for code updates (2026-12-13):** use [UPDATE.md](UPDATE.md) — one build and one update command for every app in both regions, public or private. Part A (the VM) is still how you get a machine inside the VNet; Part B is replaced by `Update-Ccof.ps1 -Access Private`. This page is kept for reference and still works.
+
 This runbook publishes a new admin console package (a code update or a fix patch) after Front Door
 `Lockdown`. Part A sets up the VM once; Part B is repeated for every update.
 
