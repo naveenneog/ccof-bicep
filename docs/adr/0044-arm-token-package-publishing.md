@@ -1,6 +1,6 @@
 # 0044: Function package publishing when the App Service token is refused
 
-Status: Accepted for regression and InfySim acceptance testing, 2026-12-14.
+Status: Accepted after scoped deployment acceptance and full regression, 2026-12-14.
 
 ## Context
 
@@ -36,6 +36,8 @@ ARM authentication (deployment recorded in the private rehearsal evidence). That
 token refusal, not the customer's Conditional Access policy. This packet adds shared updater
 coverage, deployment-identity checks and full resume/regression evidence in `docs/STATUS.md`.
 No customer resources or Conditional Access policies are changed by the acceptance rehearsal.
+The actual Stage 8 allowed request is separately blocked by the current lab pilot's entitlement
+response; publishing and host verification do not establish positive runtime acceptance.
 
 References: [Kudu publish API with an Entra bearer token](https://learn.microsoft.com/azure/app-service/deploy-zip#deploy-without-zip-deploy-ui-in-kudu),
 [Flex Consumption deployment](https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan#deployment).

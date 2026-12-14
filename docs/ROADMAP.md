@@ -2,7 +2,7 @@
 
 | Packet | Status | Observable acceptance |
 | --- | --- | --- |
-| CLOUDSHELL-RESUME | In acceptance | Primary/DR package deployment and later updates survive the App Service token refusal using authorised ARM authentication; the default CLI path and settings/fences remain unchanged; local ZIP restore and the existing operator command sequence pass; full regression and CI precede merge |
+| CLOUDSHELL-RESUME | Deployment acceptance complete; publication in PR #36 | Primary/DR deployments and all-eight later updates pass with the CLI refusal injected and real ARM-authenticated uploads; fresh-checkout ZIP resume and SCM restoration pass; full regression passes and CI precedes merge. Actual Stage 8 positive pilot remains separately blocked by the lab entitlement response |
 
 ## Admin self-service
 
