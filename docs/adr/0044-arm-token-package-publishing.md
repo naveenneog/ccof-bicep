@@ -32,10 +32,10 @@ behaviour. Neither the publisher nor that window suppresses a Conditional Access
 ## Evidence and limits
 
 The preceding implementation (`e89aa6d`) published successfully on the InfySim Flex resolver with
-ARM authentication, deployment `950ec165-c114-4486-8b64-3e5e45e124a6`. That test simulated the CLI
+ARM authentication (deployment recorded in the private rehearsal evidence). That test simulated the CLI
 token refusal, not the customer's Conditional Access policy. This packet adds shared updater
 coverage, deployment-identity checks and full resume/regression evidence in `docs/STATUS.md`.
 No customer resources or Conditional Access policies are changed by the acceptance rehearsal.
 
-References: [Kudu token authentication](https://github.com/projectkudu/kudu/wiki/REST-API#authentication),
+References: [Kudu publish API with an Entra bearer token](https://learn.microsoft.com/azure/app-service/deploy-zip#deploy-without-zip-deploy-ui-in-kudu),
 [Flex Consumption deployment](https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan#deployment).
