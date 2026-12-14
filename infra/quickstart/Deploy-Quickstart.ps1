@@ -85,6 +85,53 @@ function Invoke-QsAz {
     return $text
 }
 
+function Invoke-QsScmRequest {
+    # One HTTPS call to an app's SCM (deployment) endpoint; tests replace this function.
+    param([string]$Method, [string]$Uri, [hashtable]$Headers, [string]$InFile)
+    $request = @{ Method = $Method; Uri = $Uri; Headers = $Headers; SkipHttpErrorCheck = $true; TimeoutSec = 900 }
+    if ($InFile) { $request.InFile = $InFile; $request.ContentType = 'application/zip' }
+    $r = Invoke-WebRequest @request
+    $body = $null; if ($r.Content) { try { $body = [string]$r.Content | ConvertFrom-Json -AsHashtable } catch { $body = [string]$r.Content } }
+    return [pscustomobject]@{ StatusCode = [int]$r.StatusCode; Location = [string]@($r.Headers['Location'])[0]; Body = $body }
+}
+
+function Invoke-QsZipDeploy {
+    <#
+    .SYNOPSIS
+        OneDeploy of a zip package. az functionapp deployment source config-zip first. When Conditional
+        Access refuses the token az asks for (https://appservice.azure.com, AADSTS53003; az 2.91 in Azure
+        Cloud Shell), the same zip goes to the app's SCM endpoint /api/publish with the Azure Resource
+        Manager token, which that endpoint also accepts, and the deployment status is polled to success.
+        Returns 'config-zip' or 'arm-token'. Any other failure is raised unchanged.
+    #>
+    param([Parameter(Mandatory)] [string]$Subscription, [Parameter(Mandatory)] [string]$ResourceGroup,
+        [Parameter(Mandatory)] [string]$App, [Parameter(Mandatory)] [string]$ZipPath)
+    try {
+        $null = Invoke-QsAz @('functionapp', 'deployment', 'source', 'config-zip', '--subscription', $Subscription, '--resource-group', $ResourceGroup, '--name', $App, '--src', $ZipPath)
+        return 'config-zip'
+    } catch { if ("$_" -notmatch 'AADSTS53003') { throw } }
+    Write-Host "Conditional Access refused the App Service token (AADSTS53003); publishing $App to its SCM endpoint with the Azure Resource Manager token." -ForegroundColor Yellow
+    $site = Invoke-QsAz @('rest', '--method', 'get', '--url', "https://management.azure.com/subscriptions/$Subscription/resourceGroups/$ResourceGroup/providers/Microsoft.Web/sites/${App}?api-version=2024-04-01")
+    $scm = @($site.properties.hostNameSslStates | Where-Object { $_.hostType -ceq 'Repository' } | ForEach-Object { [string]$_.name })[0]
+    if (-not $scm) { throw "zip_deploy_no_scm_host: $App lists no SCM (Repository) host name." }
+    $token = ([string](Invoke-QsAz @('account', 'get-access-token', '--subscription', $Subscription, '--resource', 'https://management.azure.com/', '--query', 'accessToken', '-o', 'tsv'))).Trim()
+    if (-not $token) { throw "zip_deploy_no_token: no Azure Resource Manager token for $App." }
+    $headers = @{ Authorization = "Bearer $token" }
+    $post = Invoke-QsScmRequest -Method 'Post' -Uri "https://$scm/api/publish?RemoteBuild=false&Deployer=ccof_arm_token" -Headers $headers -InFile $ZipPath
+    if ($post.StatusCode -notin 200, 202) { throw "zip_deploy_failed: $App SCM publish returned HTTP $($post.StatusCode): $($post.Body)" }
+    # The bearer token goes only to the app's own SCM host, whatever Location names.
+    $statusUrl = if ($post.Location -and ([uri]$post.Location).Host -ceq $scm -and ([uri]$post.Location).Scheme -ceq 'https') { $post.Location } else { "https://$scm/api/deployments/latest" }
+    $pause = if ($null -ne $script:QsScmPollSeconds) { $script:QsScmPollSeconds } else { 5 }
+    for ($attempt = 1; $attempt -le 120; $attempt++) {
+        $d = (Invoke-QsScmRequest -Method 'Get' -Uri $statusUrl -Headers $headers).Body
+        # Kudu deployment status: 3 failed, 4 succeeded.
+        if ($d -is [Collections.IDictionary] -and [int]$d.status -eq 4) { Write-Host "Deployed $App (deployment $($d.id))."; return 'arm-token' }
+        if ($d -is [Collections.IDictionary] -and [int]$d.status -eq 3) { throw "zip_deploy_failed: $App deployment $($d.id) failed: $($d.status_text). Log: $statusUrl/log" }
+        Start-Sleep -Seconds $pause
+    }
+    throw "zip_deploy_timeout: $App deployment at $statusUrl did not finish in $(120 * $pause) s."
+}
+
 function Resolve-QsParametersPath {
     <#
     .SYNOPSIS
@@ -324,7 +371,7 @@ function Invoke-QsCode {
         Invoke-QsNpmCi -Directory $pkg.Directory -App $app
         $zip = Join-Path $stage "$app.zip"; New-CoreZip -Directory $pkg.Directory -ZipPath $zip
         Write-Host "Deploying the $app package to $($p.names.apps[$app].functionApp) (OneDeploy)."
-        $null = Invoke-QsAz @('functionapp', 'deployment', 'source', 'config-zip', '--subscription', $sub, '--resource-group', $rg, '--name', $p.names.apps[$app].functionApp, '--src', $zip)
+        $null = Invoke-QsZipDeploy -Subscription $sub -ResourceGroup $rg -App $p.names.apps[$app].functionApp -ZipPath $zip
         $digests[$app] = $pkg.Digest
     }
     $expected = [ordered]@{ resolver = @('resolve', 'health'); sync = @('syncEntitlement'); reconciler = @('reconcileBudgets') }

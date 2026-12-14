@@ -200,6 +200,55 @@ foreach ($file in 'main.bicepparam', 'customer-form.bicepparam') {
     Assert-True "$file says -Only 3 for syncTimerEnabled, never -From 3" (($line -join ' ') -match '-Only 3' -and $text -notmatch '-From 3') ($line -join ' | ')
 }
 
+# --- OneDeploy when Conditional Access blocks the App Service token (AADSTS53003, az 2.91 in Cloud Shell) ---
+$script:ZipError = $null; $script:ScmCalls = [System.Collections.Generic.List[object]]::new(); $script:ScmStatus = @(2, 4)
+function Invoke-QsAz {
+    param([string[]]$Arguments)
+    $script:AzCalls.Add($Arguments -join ' ')
+    $line = $Arguments -join ' '
+    if ($line -match '^functionapp deployment source config-zip' -and $script:ZipError) { throw "az functionapp deployment failed: $script:ZipError" }
+    if ($line -match '^account get-access-token') { return 'arm-token-value' }
+    if ($line -match '^rest --method get --url \S+/providers/Microsoft\.Web/sites/fa1\?') { return @{ properties = @{ hostNameSslStates = @(@{ name = 'fa1.azurewebsites.net'; hostType = 'Standard' }, @{ name = 'fa1.scm.azurewebsites.net'; hostType = 'Repository' }) } } }
+    return ''
+}
+function Invoke-QsScmRequest {
+    param([string]$Method, [string]$Uri, [hashtable]$Headers, [string]$InFile)
+    $script:ScmCalls.Add([pscustomobject]@{ Method = $Method; Uri = $Uri; Auth = $Headers.Authorization; InFile = $InFile })
+    if ($Method -eq 'Post') { return [pscustomobject]@{ StatusCode = 202; Location = $(if ($script:ScmLocation) { $script:ScmLocation } else { 'https://fa1.scm.azurewebsites.net/api/deployments/d-1' }) } }
+    $s = $script:ScmStatus[[Math]::Min($script:ScmCalls.Count - 2, $script:ScmStatus.Count - 1)]
+    return [pscustomobject]@{ StatusCode = 200; Body = @{ id = 'd-1'; status = $s; complete = ($s -in 3, 4); status_text = 'boom' } }
+}
+$script:QsScmPollSeconds = 0
+$zipFile = Join-Path ([IO.Path]::GetTempPath()) "qs-zip-$([guid]::NewGuid().ToString('N')).zip"; Set-Content -LiteralPath $zipFile -Value 'zip'
+try {
+    $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ZipError = $null
+    $how = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile
+    Assert-True 'zip deploy uses az config-zip when it works, and no direct SCM call' ($how -ceq 'config-zip' -and $script:ScmCalls.Count -eq 0 -and @($script:AzCalls | Where-Object { $_ -match '^functionapp deployment source config-zip --subscription s1 --resource-group g1 --name fa1 --src ' }).Count -eq 1) "calls: $($script:AzCalls -join ' | ')"
+
+    $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ZipError = 'ERROR: AADSTS53003: Access has been blocked by Conditional Access policies.'
+    $how = $null; $msg = ''; try { $how = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile 6>$null } catch { $msg = "$_" }
+    $post = @($script:ScmCalls | Where-Object Method -eq 'Post')
+    Assert-True 'AADSTS53003: publishes the same zip to the SCM host from ARM with the Azure Resource Manager token' ($how -ceq 'arm-token' -and $post.Count -eq 1 -and $post[0].Uri -ceq 'https://fa1.scm.azurewebsites.net/api/publish?RemoteBuild=false&Deployer=ccof_arm_token' -and $post[0].Auth -ceq 'Bearer arm-token-value' -and $post[0].InFile -ceq $zipFile) "how=$how msg=$msg calls: $($script:ScmCalls | ConvertTo-Json -Compress)"
+    Assert-True 'AADSTS53003: the token is for https://management.azure.com/ on the deployment subscription' (@($script:AzCalls | Where-Object { $_ -match '^account get-access-token --subscription s1 --resource https://management\.azure\.com/ ' }).Count -eq 1) "calls: $($script:AzCalls -join ' | ')"
+    Assert-True 'AADSTS53003: waits for the deployment to report success' (@($script:ScmCalls | Where-Object { $_.Method -eq 'Get' -and $_.Uri -ceq 'https://fa1.scm.azurewebsites.net/api/deployments/d-1' }).Count -ge 2)
+
+    $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ScmStatus = @(3)
+    $msg = ''; try { $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile 6>$null } catch { $msg = "$_" }
+    Assert-True 'AADSTS53003: a failed deployment status stops with zip_deploy_failed' ($msg -match 'zip_deploy_failed: fa1' -and $msg -match 'd-1') $msg
+    $script:ScmStatus = @(2, 4)
+
+    $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ScmLocation = 'https://attacker.example/api/deployments/d-1'
+    $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile 6>$null
+    Assert-True 'AADSTS53003: the token is never sent to a Location host other than the SCM host' (@($script:ScmCalls | Where-Object { $_.Uri -notmatch '^https://fa1\.scm\.azurewebsites\.net/' }).Count -eq 0 -and @($script:ScmCalls | Where-Object { $_.Uri -ceq 'https://fa1.scm.azurewebsites.net/api/deployments/latest' }).Count -ge 1) "calls: $($script:ScmCalls | ConvertTo-Json -Compress)"
+    $script:ScmLocation = $null
+    $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ZipError = 'ERROR: Operation returned an invalid status code (Forbidden) 403'
+    $msg = ''; try { $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile } catch { $msg = "$_" }
+    Assert-True 'any other config-zip failure is raised unchanged, with no SCM call' ($msg -match 'Forbidden' -and $script:ScmCalls.Count -eq 0) $msg
+} finally { Remove-Item -LiteralPath $zipFile -ErrorAction SilentlyContinue; $script:ZipError = $null }
+$qsText = Get-Content (Join-Path $root 'infra' 'quickstart' 'Deploy-Quickstart.ps1') -Raw
+$stgText = Get-Content (Join-Path $root 'infra' 'staged' 'Staged.Application.ps1') -Raw
+Assert-True 'step 4 and the admin publish deploy through Invoke-QsZipDeploy only' (([regex]::Matches($qsText + $stgText, "'source', 'config-zip'")).Count -eq 1 -and $qsText -match 'Invoke-QsZipDeploy -Subscription \$sub ' -and $stgText -match 'Invoke-QsZipDeploy -Subscription \$Subscription ')
+
 Write-Host "`n$script:Pass passed, $script:Fail failed"
 if ($script:Fail -gt 0) { exit 1 }
 exit 0
