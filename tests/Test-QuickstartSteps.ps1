@@ -238,8 +238,8 @@ try {
     $script:ScmStatus = @(2, 4)
 
     $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ScmLocation = 'https://attacker.example/api/deployments/d-1'
-    $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile 6>$null
-    Assert-True 'AADSTS53003: the token is never sent to a Location host other than the SCM host' (@($script:ScmCalls | Where-Object { $_.Uri -notmatch '^https://fa1\.scm\.azurewebsites\.net/' }).Count -eq 0 -and @($script:ScmCalls | Where-Object { $_.Uri -ceq 'https://fa1.scm.azurewebsites.net/api/deployments/latest' }).Count -ge 1) "calls: $($script:ScmCalls | ConvertTo-Json -Compress)"
+    $msg = ''; try { $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile 6>$null } catch { $msg = "$_" }
+    Assert-True 'AADSTS53003: the token is never sent to a Location host other than the SCM host' ($msg -match 'zip_deploy_location_invalid' -and @($script:ScmCalls | Where-Object { $_.Uri -notmatch '^https://fa1\.scm\.azurewebsites\.net/' }).Count -eq 0 -and $script:ScmCalls.Count -eq 1) "calls: $($script:ScmCalls | ConvertTo-Json -Compress)"
     $script:ScmLocation = $null
     $script:AzCalls.Clear(); $script:ScmCalls.Clear(); $script:ZipError = 'ERROR: Operation returned an invalid status code (Forbidden) 403'
     $msg = ''; try { $null = Invoke-QsZipDeploy -Subscription 's1' -ResourceGroup 'g1' -App 'fa1' -ZipPath $zipFile } catch { $msg = "$_" }
@@ -247,7 +247,8 @@ try {
 } finally { Remove-Item -LiteralPath $zipFile -ErrorAction SilentlyContinue; $script:ZipError = $null }
 $qsText = Get-Content (Join-Path $root 'infra' 'quickstart' 'Deploy-Quickstart.ps1') -Raw
 $stgText = Get-Content (Join-Path $root 'infra' 'staged' 'Staged.Application.ps1') -Raw
-Assert-True 'step 4 and the admin publish deploy through Invoke-QsZipDeploy only' (([regex]::Matches($qsText + $stgText, "'source', 'config-zip'")).Count -eq 1 -and $qsText -match 'Invoke-QsZipDeploy -Subscription \$sub ' -and $stgText -match 'Invoke-QsZipDeploy -Subscription \$Subscription ')
+$sharedText = Get-Content -Raw (Join-Path $root 'infra/shared/CcofZipDeploy.ps1')
+Assert-True 'step 4 and the admin publish deploy through Invoke-QsZipDeploy only' (([regex]::Matches($qsText + $stgText + $sharedText, "'source', 'config-zip'")).Count -eq 1 -and $qsText -match 'Invoke-QsZipDeploy -Subscription \$sub ' -and $stgText -match 'Invoke-QsZipDeploy -Subscription \$Subscription ')
 
 Write-Host "`n$script:Pass passed, $script:Fail failed"
 if ($script:Fail -gt 0) { exit 1 }

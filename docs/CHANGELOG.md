@@ -1,5 +1,12 @@
 # Change log
 
+## Unreleased - Cloud Shell Stage 7 resume
+
+- fix(deploy): Stage 7, DR Code and `Update-Ccof` share OneDeploy publishing. The normal CLI
+  path is unchanged. Only AADSTS53003 retries the same ZIP with an authorised ARM token at
+  the app's SCM endpoint. Status checks identify this deployment; unsafe URLs and HTTP failures
+  stop the run. No app settings, Entra grants or network policies are changed by this publisher.
+
 ## Unreleased - Production runbook
 
 - ci: `public-ci.yml` also runs `npm ci` in `admin/` before the typecheck. Root tests import `admin/src` (Apply

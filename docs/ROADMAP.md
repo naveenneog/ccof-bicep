@@ -1,5 +1,9 @@
 # Deployment packets
 
+| Packet | Status | Observable acceptance |
+| --- | --- | --- |
+| CLOUDSHELL-RESUME | In acceptance | Primary/DR package deployment and later updates survive the App Service token refusal using authorised ARM authentication; the default CLI path and settings/fences remain unchanged; local ZIP restore and the existing operator command sequence pass; full regression and CI precede merge |
+
 ## Admin self-service
 
 | Packet | Status | Observable acceptance |

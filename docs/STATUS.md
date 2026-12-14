@@ -1,5 +1,17 @@
 # Current work
 
+## Cloud Shell Stage 7 resume (2026-12-14)
+
+Packet: CLOUDSHELL-RESUME, [ADR 0044](adr/0044-arm-token-package-publishing.md).
+Acceptance: preserve the working config-zip path; exercise the CA refusal fallback across
+primary, standby and later updates; restore access/settings/fences; restore a local backup into
+a clean checkout and continue the existing operator sequence. All regressions and CI precede merge.
+Live Graph-dependent allowed-pilot acceptance remains separately reported, never inferred from
+a successful code deployment. No new Entra grants or customer policy changes are authorised.
+
+In progress: shared publisher tests pass (18 checks), quickstart tests pass (38), updater tests
+pass (44 before the additional CA integration case). Full regression and InfySim rehearsal pending.
+
 ## One-command code update (branch feat/single-update)
 
 **Packet:** SINGLE-UPDATE ([UPDATE.md](runbooks/UPDATE.md), [ADR 0043](adr/0043-one-command-code-update.md)).
