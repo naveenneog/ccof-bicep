@@ -6,8 +6,9 @@ $helper = Join-Path $root 'infra/shared/CcofZipDeploy.ps1'
 if (-not (Test-Path $helper)) { throw 'shared_zip_deployment_missing' }
 . $helper
 $script:passed = 0
+$script:failed = 0
 function Check($Name, $Condition) {
-    if (-not $Condition) { throw "FAIL: $Name" }
+    if (-not $Condition) { $script:failed++; Write-Host "FAIL: $Name"; return }
     $script:passed++; Write-Host "PASS: $Name"
 }
 $zip = Join-Path ([IO.Path]::GetTempPath()) "zipdeploy-$([guid]::NewGuid().ToString('N')).zip"
@@ -49,7 +50,7 @@ try {
     Check 'normal CLI path unchanged' ((Publish-Test) -ceq 'config-zip' -and $script:calls.Count -eq 0)
     Reset-World
     Check 'CA failure publishes and waits for this deployment' ((Publish-Test) -ceq 'arm-token' -and $script:calls.Count -eq 3)
-    Check 'same ZIP uploaded with ARM token' ($script:calls[0].File -ceq $zip -and $script:calls[0].Auth -ceq 'Bearer fake-arm-token')
+    Check 'same ZIP uploaded with ARM token' ($script:calls.Count -gt 0 -and $script:calls[0].File -ceq $zip -and $script:calls[0].Auth -ceq 'Bearer fake-arm-token')
     Check 'subscription-scoped ARM token requested' (@($script:azCalls | Where-Object { $_ -match '^account get-access-token --subscription sub --resource https://management.azure.com/ ' }).Count -eq 1)
     Reset-World; $script:failure = 'Forbidden: SCM HTTP 403'
     $msg = ''; try { Invoke-CcofZipDeploy @args1 } catch { $msg = "$_" }
@@ -94,5 +95,6 @@ try {
     function az { Write-Output 'ERROR: AADSTS53003: simulated CLI standard-output error'; $global:LASTEXITCODE = 1 }
     $msg = ''; try { Invoke-CcofAz @('functionapp', 'deployment', 'source', 'config-zip') } catch { $msg = "$_" }
     Check 'updater preserves CLI refusal code on standard output' ($msg -match 'AADSTS53003')
-    Write-Host "$script:passed passed, 0 failed"
+    Write-Host "$script:passed passed, $script:failed failed"
+    if ($script:failed) { exit 1 }
 } finally { Remove-Item -LiteralPath $zip -ErrorAction SilentlyContinue }
