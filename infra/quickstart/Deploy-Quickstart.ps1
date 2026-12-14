@@ -33,6 +33,7 @@ Import-Module (Join-Path $script:RepoRoot 'scripts/Core.D2Code.psm1') -DisableNa
 Import-Module (Join-Path $script:RepoRoot 'scripts/Onboarding.Projects.psm1') -DisableNameChecking
 Import-Module (Join-Path $script:RepoRoot 'scripts/Core.Auth.psm1') -DisableNameChecking
 Import-Module (Join-Path $script:RepoRoot 'scripts/Azure.Response.psm1') -DisableNameChecking
+. (Join-Path $script:RepoRoot 'infra/shared/CcofZipDeploy.ps1')
 
 function Invoke-QuickstartSteps {
     <#
@@ -83,6 +84,28 @@ function Invoke-QsAz {
     $text = @($out | Where-Object { $_ -is [string] }) -join "`n"
     if ($text.Trim().StartsWith('{') -or $text.Trim().StartsWith('[')) { return $text | ConvertFrom-Json -AsHashtable -Depth 100 }
     return $text
+}
+
+function Invoke-QsScmRequest {
+    param([string]$Method, [string]$Uri, [hashtable]$Headers, [string]$InFile)
+    Invoke-CcofScmDeploymentRequest @PSBoundParameters
+}
+
+function Invoke-QsZipDeploy {
+    <#
+    .SYNOPSIS
+        OneDeploy of a zip package. az functionapp deployment source config-zip first. When Conditional
+        Access refuses the token az asks for (https://appservice.azure.com, AADSTS53003; az 2.91 in Azure
+        Cloud Shell), the same zip goes to the app's SCM endpoint /api/publish with the Azure Resource
+        Manager token, which that endpoint also accepts, and the deployment status is polled to success.
+        Returns 'config-zip' or 'arm-token'. Any other failure is raised unchanged.
+    #>
+    param([Parameter(Mandatory)] [string]$Subscription, [Parameter(Mandatory)] [string]$ResourceGroup,
+        [Parameter(Mandatory)] [string]$App, [Parameter(Mandatory)] [string]$ZipPath)
+    $pause = if ($null -ne $script:QsScmPollSeconds) { $script:QsScmPollSeconds } else { 5 }
+    Invoke-CcofZipDeploy @PSBoundParameters -PollSeconds $pause `
+        -AzureCommand { param($a) Invoke-QsAz $a } `
+        -Request { param($Method, $Uri, $Headers, $InFile) Invoke-QsScmRequest @PSBoundParameters }
 }
 
 function Resolve-QsParametersPath {
@@ -324,7 +347,7 @@ function Invoke-QsCode {
         Invoke-QsNpmCi -Directory $pkg.Directory -App $app
         $zip = Join-Path $stage "$app.zip"; New-CoreZip -Directory $pkg.Directory -ZipPath $zip
         Write-Host "Deploying the $app package to $($p.names.apps[$app].functionApp) (OneDeploy)."
-        $null = Invoke-QsAz @('functionapp', 'deployment', 'source', 'config-zip', '--subscription', $sub, '--resource-group', $rg, '--name', $p.names.apps[$app].functionApp, '--src', $zip)
+        $null = Invoke-QsZipDeploy -Subscription $sub -ResourceGroup $rg -App $p.names.apps[$app].functionApp -ZipPath $zip
         $digests[$app] = $pkg.Digest
     }
     $expected = [ordered]@{ resolver = @('resolve', 'health'); sync = @('syncEntitlement'); reconciler = @('reconcileBudgets') }

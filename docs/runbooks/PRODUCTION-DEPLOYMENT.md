@@ -2,7 +2,8 @@
 
 This page is the operator checklist for a new production CCOF deployment with an existing network, an
 existing APIM, an existing Foundry account and existing Entra app registrations. Microsoft Graph grants are
-the final step. Every step was run end to end in the InfySim rehearsal on 2026-12-13, with the same shape
+the final step. Infrastructure/code/DR were rehearsed in InfySim on 2026-12-13, with the same shape;
+Graph-dependent sync and allowed-request/Stage 8 acceptance remained blocked on missing approved grants
 (evidence: `CHANGELOG.md`, "InfySim rehearsal" entries; design: [CICD-ENTRA-LAST.md](../CICD-ENTRA-LAST.md)).
 
 Measured durations come from that rehearsal. Each "Gate" is a point where the run stops until a person
@@ -27,6 +28,64 @@ Two ways to run Parts D and E. Both call the same script, so the stage state and
   peered one).
 
 ---
+
+### Local operator checkpoints (no Azure upload)
+
+From the approved Git checkout root in PowerShell 7.2+, with production inputs in place:
+
+```powershell
+. .\infra\staged\Ccof-Operator.ps1
+$CcofBackup = Save-Ccof
+Test-CcofArmToken
+Invoke-CcofCommand -Label stage7-preview -ScriptPath .\infra\staged\Invoke-StagedPipeline.ps1 -Arguments @(
+    '-ConfigPath', '.\staged.config.json', '-StateDirectory', '.\.staged-state', '-Stages', '7'
+)
+```
+
+`Save-Ccof` creates `$HOME/ccof-backups/ccof-yyyyMMddTHHmmssfffZ-xxxxxxxx.zip` locally.
+Download every checkpoint to approved private storage before leaving an ephemeral shell. No Azure
+credentials/profile is included; configs, state and logs may nevertheless be sensitive.
+It preserves inputs, hidden primary/DR state, SCM snapshots, operator logs and the versioned helper
+files, plus `ccof-backup.json` (exact source HEAD, dirty-path list and archived-file SHA-256 hashes).
+It prunes `node_modules` and `generated/packages` before descent and refuses links in included paths.
+Do not run a stage concurrently with a save. Source changes are not archived: retain the approved
+commit and review any recorded dirty paths. For external operator data, run in that folder with
+`Save-Ccof -SourceDirectory <clean-source-checkout>`.
+
+Restore into a separate data folder, then copy **only reviewed inputs and state** into a fresh checkout
+of the approved tested release. Never overlay old helper/deployment scripts on a newer release; source
+helpers from `infra/staged` after restore. A checkpoint is not an Azure rollback or proof of acceptance.
+The inventory is a corruption check, not a signature.
+
+`Invoke-CcofCommand` logs both child streams to `<StateDirectory>/operator-logs`, rejects nonzero exits,
+and saves in `finally`, including launch failures. For a clean update source with external configs/state,
+pass `-BackupDirectory <operator-data> -SourceDirectory <source-root> -StateDirectory <absolute-state>`.
+Backup failures are fatal; keep the shell open. Do not pass tokens/credentials as arguments or enable
+token/debug tracing. `Test-CcofArmToken` requests expiry only; CA denial must be resolved by the policy
+owner on an approved host, not by adding grants or weakening policy.
+
+Private SCM publishing remains the default. Only with explicit change approval, dot-source
+`infra/staged/Ccof-ScmWindow.ps1` and call `Open-CcofScm`: all app access settings are snapshotted
+before changes, the main site is denied, SCM permits only the caller IPv4 `/32`, and restrictions are
+read back before enabling public network access. Save/download the open-window checkpoint before
+publishing. Always close and save, even after errors:
+
+```powershell
+try {
+    # Approved publish command only; no main-site acceptance probes inside this window.
+} finally {
+    try { Close-CcofScm } finally { $CcofBackup = Save-Ccof }
+}
+```
+
+Put `Open-CcofScm` inside the guarded operation too, or catch an open failure and close immediately.
+After session loss, restore the latest downloaded checkpoint and close any `.staged-state/scm-window`
+before other work. Close attempts every snapshot, verifies normalized readback, and retains active
+snapshots on any failure. Never delete them to bypass recovery. If no post-open checkpoint was
+downloaded, have the network owner recover the original settings/evidence; do not guess.
+The helper is not recovery for Update-Ccof's separate release evidence.
+These helpers authorize no new Entra grants or Graph ReadWrite permissions. Check existing approved
+grants first; Graph-dependent acceptance stays pending until independently verified.
 
 ## Part A — Pre-checks with the customer teams
 

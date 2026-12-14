@@ -16,7 +16,10 @@ $script:AzRunner = {
         $lines = @(& az @a --only-show-errors -o json 2>&1)
         $err = @($lines | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' '
         $text = (@($lines | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n").Trim()
-        if ($LASTEXITCODE) { throw "az_failed: az $($Arguments[0..[Math]::Min(3, $Arguments.Count - 1)] -join ' '): $($err.Substring(0, [Math]::Min(400, $err.Length)))" }
+        if ($LASTEXITCODE) {
+            $detail = if ($err) { $err } else { $text }
+            throw "az_failed: az $($Arguments[0..[Math]::Min(3, $Arguments.Count - 1)] -join ' '): $($detail.Substring(0, [Math]::Min(400, $detail.Length)))"
+        }
         ConvertFrom-CcofAzText $text
     } finally { if ($bodyFile) { Remove-Item -LiteralPath $bodyFile -Force -ErrorAction SilentlyContinue } }
 }

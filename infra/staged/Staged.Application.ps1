@@ -152,7 +152,7 @@ function Publish-StgAdminPackage {
     }
     if (-not $Build) { $Build = { param($zip) & (Join-Path $script:Repo 'admin/Build-AdminPackage.ps1') -OutFile $zip | Out-Host; if ($LASTEXITCODE) { throw 'admin_build_failed: admin/Build-AdminPackage.ps1' } } }
     & $Build $ZipPath
-    $null = Invoke-QsAz @('functionapp', 'deployment', 'source', 'config-zip', '--subscription', $Subscription, '--resource-group', $ResourceGroup, '--name', $App, '--src', $ZipPath)
+    $null = Invoke-QsZipDeploy -Subscription $Subscription -ResourceGroup $ResourceGroup -App $App -ZipPath $ZipPath
     return [ordered]@{ app = $App; sha256 = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash }
 }
 

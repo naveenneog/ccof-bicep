@@ -1,5 +1,19 @@
 # Change log
 
+## Unreleased - Cloud Shell Stage 7 resume
+
+- fix(deploy): Stage 7, DR Code and `Update-Ccof` share OneDeploy publishing. The normal CLI
+  path is unchanged. Only AADSTS53003 retries the same ZIP with an authorised ARM token at
+  the app's SCM endpoint. Status checks identify this deployment; unsafe URLs and HTTP failures
+  stop the run. No app settings, Entra grants or network policies are changed by this publisher.
+- feat(operator): version local-only `Save-Ccof`, guarded command logging/backup and recoverable
+  caller-IP-only SCM helpers. Checkpoints include source/inventory metadata and active recovery
+  snapshots; rebuildable dependency/package trees are pruned before link inspection.
+- docs(resume): retain the existing command sequence while restoring data into newer pinned source.
+  A checked root build precedes Stage 7, and ordinary Cloud Shell stops after preview before the
+  separately approved publishing choice. InfySim deployment/update/restore acceptance and the
+  separate blocked positive-pilot result are recorded in [STATUS](STATUS.md).
+
 ## Unreleased - Production runbook
 
 - ci: `public-ci.yml` also runs `npm ci` in `admin/` before the typecheck. Root tests import `admin/src` (Apply

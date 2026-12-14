@@ -200,7 +200,7 @@ $script:pubCalls = @(); $script:pubAccess = 'Enabled'
 try { $pub = Publish-StgAdminPackage -Subscription 's' -ResourceGroup 'g' -App 'adm' -ZipPath $pubZip -Build $pubBuild } finally { Remove-Item -LiteralPath $pubZip -ErrorAction SilentlyContinue }
 Assert-Contract ($script:pubBuilds -eq 2 -and @($script:pubCalls | Where-Object { $_ -match "^functionapp deployment source config-zip --subscription s --resource-group g --name adm --src " }).Count -eq 1 -and $pub.sha256 -match '^[0-9A-F]{64}$') 'Admin publishing with public access Enabled must build once and deploy once with config-zip.'
 $stage7Text = Get-Content -Raw (Join-Path $root 'infra\staged\Staged.Application.ps1'); $drText = Get-Content -Raw (Join-Path $root 'infra\dr\Invoke-DrStandby.ps1')
-Assert-Contract (([regex]::Matches($stage7Text + $drText, "'config-zip'")).Count -eq 1 -and ([regex]::Matches($stage7Text + $drText, 'Publish-StgAdminPackage ')).Count -ge 2) 'Stage 7 and the DR Code phase must publish the admin package only through Publish-StgAdminPackage.'
+Assert-Contract (([regex]::Matches($stage7Text + $drText, "'config-zip'|Invoke-QsZipDeploy ")).Count -eq 1 -and ([regex]::Matches($stage7Text + $drText, 'Publish-StgAdminPackage ')).Count -ge 2) 'Stage 7 and the DR Code phase must publish the admin package only through Publish-StgAdminPackage.'
 # Stage 4 with existing registrations already configured by an Entra administrator (for example by hand
 # in the Portal): an operator who is not an owner can read but not write, so Stage 4 sends nothing.
 $cli = '04b07795-8ddb-461a-bbee-02f9e1bf7b46'

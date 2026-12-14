@@ -32,7 +32,7 @@ function New-Lab([string]$Root, [switch]$NoDr) {
 # ---- the stub Azure: sites with access settings, app settings, deployments and functions
 $expectedFunctions = @{ admin = @('projects', 'adminUi', 'adminHealth'); resolver = @('resolve', 'health'); sync = @('syncEntitlement'); reconciler = @('reconcileBudgets') }
 function New-World([string]$PrivateAccess = 'Disabled', [string]$FenceB = 'true') {
-    $w = @{ calls = [Collections.Generic.List[object]]::new(); sites = @{}; failDeploy = @{}; settingsDrift = @{}; restoreDrift = $false }
+    $w = @{ calls = [Collections.Generic.List[object]]::new(); sites = @{}; failDeploy = @{}; caDeploy = @{}; settingsDrift = @{}; restoreDrift = $false }
     foreach ($p in 'lab', 'lab-b') {
         foreach ($k in 'admin', 'reconciler', 'resolver', 'sync') {
             $settings = [ordered]@{ ADMIN_GRAPH_ENABLED = 'true'; SECRETISH = 'value-never-printed' }
@@ -50,6 +50,7 @@ function New-AzStub($World) {
         param([string[]]$Arguments, $Body)
         $World.calls.Add([pscustomobject]@{ args = ($Arguments -join ' '); body = $Body })
         $a = $Arguments
+        if ($a[0] -eq 'account') { return 'fake-update-arm-token' }
         $name = if ($a -contains '--name') { $a[[array]::IndexOf($a, '--name') + 1] } else { $null }
         $url = if ($a -contains '--url') { $a[[array]::IndexOf($a, '--url') + 1] } else { '' }
         if ($url -match '/sites/([^/?]+)') { $name = $Matches[1] }
@@ -60,6 +61,7 @@ function New-AzStub($World) {
         }
         if ($a[0] -eq 'functionapp' -and $a[1] -eq 'deployment') {
             if ($World.failDeploy[$name]) { throw "deploy failed for $name (HTTP 403)" }
+            if ($World.caDeploy[$name]) { throw 'AADSTS53003: App Service token refused' }
             $s.deployments++; return $null
         }
         $method = $a[[array]::IndexOf($a, '--method') + 1]
@@ -180,6 +182,25 @@ $w = New-World; Set-CcofAzRunner (New-AzStub $w)
 $out = Invoke-CcofUpdate @outside -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A
 Check 'a deploy under temporary access succeeds and leaves access exactly as before' ($out.ExitCode -eq 0 -and $w.sites['lab-resolver'].deployments -eq 1 -and $w.sites['lab-resolver'].pna -eq 'Disabled' -and
     @($out.Rows | Where-Object { $_.Method -eq 'temporary-access' -and $_.Result -eq 'ok' }).Count -eq 1)
+
+$w = New-World; Set-CcofAzRunner (New-AzStub $w); $w.caDeploy['lab-resolver'] = $true
+& (Get-Module CcofUpdate) {
+    param($World)
+    $script:ZipTestWorld = $World
+    function script:Invoke-CcofScmDeploymentRequest {
+        param($Method, $Uri, $Headers, $InFile)
+        if ($Headers.Authorization -cne 'Bearer fake-update-arm-token') { throw 'wrong token' }
+        $script:ZipTestWorld.calls.Add([pscustomobject]@{ args = "SCM $Method $Uri"; body = $null })
+        if ($Method -ceq 'Post') {
+            $script:ZipTestWorld.sites['lab-resolver'].deployments++
+            return @{ StatusCode = 202; Location = 'https://lab-resolver.scm.azurewebsites.net/api/deployments/update-1'; Body = 'update-1' }
+        }
+        @{ StatusCode = 200; Body = @{ id = 'update-1'; status = 4; complete = $true } }
+    }
+} $w
+$out = Invoke-CcofUpdate @outside -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A
+Check 'CA-blocked update publishes with ARM token and retains readback and access restoration' ($out.ExitCode -eq 0 -and $w.sites['lab-resolver'].deployments -eq 1 -and $w.sites['lab-resolver'].pna -eq 'Disabled' -and
+    @($w.calls | Where-Object { $_.args -match '^SCM Post ' }).Count -eq 1 -and @($w.calls | Where-Object { $_.args -match 'syncfunctiontriggers' }).Count -eq 1)
 
 $w = New-World; Set-CcofAzRunner (New-AzStub $w); $w.restoreDrift = $true
 $out = Invoke-CcofUpdate @outside -Access Private -Apply -TemporaryPublicAccess -CallerIp '203.0.113.9' -App resolver -Region A

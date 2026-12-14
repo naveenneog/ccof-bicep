@@ -1,5 +1,56 @@
 # Current work
 
+## Cloud Shell Stage 7 resume (2026-12-14)
+
+**Active packet:** CLOUDSHELL-RESUME, [ADR 0044](adr/0044-arm-token-package-publishing.md).
+Acceptance: preserve the working config-zip path; exercise the CA refusal fallback across
+primary, standby and later updates; restore access/settings/fences; restore a local backup into
+a clean checkout and continue the existing operator sequence. All regressions and CI precede merge.
+Live Graph-dependent allowed-pilot acceptance remains separately reported, never inferred from
+a successful code deployment. No new Entra grants or customer policy changes are authorised.
+
+Deployment acceptance and full regression pass at runtime candidate `48b53d4`; publication is
+tracked by [PR #36](https://github.com/naveenneog/ccof-bicep/pull/36).
+
+- Shared publisher: 20 checks; quickstart: 38; updater: 45. The original CLI success path stays
+  unchanged. Four loadable publisher mutations retain all 19 original checks and fail their
+  intended assertions; the additional DNS-suffix RED loads 20 and fails only its new assertion.
+- Full packet gate: 23 pass, two existing warnings, zero failures, one skip. Root regressions,
+  typecheck and build pass. The separate admin suite passes 283 tests and its build.
+- InfySim primary Stage 7 and standby Code/Verify pass with an injected CLI AADSTS53003 and real
+  ARM-authenticated package uploads. The actual customer Conditional Access policy was not changed
+  or reproduced.
+- Windows/Linux operator suites pass. A live caller-/32 SCM window denies main-site ingress,
+  saves its active snapshots in a local ZIP, publishes a package and restores normalized access
+  with readback. The restored settings can still be Enabled if that was the original state.
+- A data-only ZIP restore into a fresh checkout preserves the newer helpers and verifies the
+  archived inventory. Dependency installation and the checked root build precede an executed
+  Stage 7 preview and four real fallback deployments through the normal operator wrapper.
+  Stages 0-6 are not reapplied.
+- A clean release built from `48b53d4` updates all eight primary/standby apps, standby first.
+  The existing native CLI adapter receives the injected stdout refusal; the shared publisher
+  deploys every package. Final readback matches the original eight-app settings and normalized
+  access, both standby worker fences stay true, every host is Running and expected functions
+  and successful deployment records are present.
+
+Runtime acceptance is separate: the actual Stage 8 attempt passes anonymous gateway/resolver
+401 checks, then stops at the allowed request with 403 `permission_error`; its response says the
+current lab pilot is not entitled. Read-only Entra validation independently reports 15 PASS and
+six existing missing sync application-read grants across A/B. No grants were changed. Positive
+pilot, remaining denied cases, admin checks and current-request model telemetry are not claimed
+as passed. This does not block the scoped deployment correction; customer Stage 8 remains required.
+
+Scoped council: Architect PASS (one publisher and existing adapters); Coder PASS (small shared
+change, preserved CLI error/exit handling); QA PASS-WITH-NOTES (offline, mutation and real deployment
+evidence above; positive pilot remains blocked); UX PASS (existing commands, checked build,
+preview/approved-publisher branch and recovery ZIPs); Security PASS (ARM-discovered exact SCM DNS
+suffix, deployment-specific same-host polling, no redirects/token logging, approved caller-only
+window and restoration).
+
+Upgrade impact: no runtime TypeScript, dependency manifest, app setting, Cosmos schema, permission
+or default access-policy change. Operator helpers become versioned; explicit SCM windows still
+change and restore only the settings captured in their snapshots.
+
 ## One-command code update (branch feat/single-update)
 
 **Packet:** SINGLE-UPDATE ([UPDATE.md](runbooks/UPDATE.md), [ADR 0043](adr/0043-one-command-code-update.md)).
@@ -372,7 +423,7 @@ SECURITY PASS-WITH-NOTES (approval unchanged, errors propagate, no Foundry conne
 
 ## DR existing-network reuse
 
-**Active packet:** DR-BYO standby-only release (2026-11-06), in review. A standby deployment can reference an
+**Historical packet:** DR-BYO standby-only release (2026-11-06), in review. A standby deployment can reference an
 existing VNet in a different resource group without deploying the VNet, subnets, NSG, DNS links
 or peerings. The existing-network Bootstrap creates only the named standby identities; network
 integration and private endpoint/DNS-record changes require explicit approval. The manual Entra
@@ -394,7 +445,7 @@ All Front Door and live customer work remains outside these verdicts.
 
 ## Health and outage e-mail alerts
 
-**Active packet:** HA-1 (2026-10-30). Add-on over a finished deployment: `infra/monitoring/` creates
+**Historical packet:** HA-1 (2026-10-30). Add-on over a finished deployment: `infra/monitoring/` creates
 an action group, availability tests and metric/log alerts for the admin Health page's signals, all
 named `<stem>-health-*` and tagged `ccof-component=health-alerts`. RED: `tests/Test-HealthAlerts.ps1`
 failed before `HealthAlerts.psm1` existed; GREEN: 92 checks; 6 of 6 mutants caught. Live lab:
@@ -467,7 +518,7 @@ Open: BSL-05 (overshoot of about one burst of parallel streams). The per-request
 are implemented and proven live, and merged to `main` on 2026-10-25; results in
 [DR implementation](design/DR-IMPLEMENTATION.md#implemented-and-proven-2026-10-23).
 
-**Active packet:** DR-08 - full regional promotion and failback qualification. DR-13 and DR-14 are
+**Historical packet:** DR-08 - full regional promotion and failback qualification. DR-13 and DR-14 are
 resolved (2026-10-26): the Region B 504s came from the drill's own injected backend fault (removed),
 and no October history is missing. Promotion uses the one-time baseline adoption in the
 [ADR 0036 amendment](adr/0036-continuity-coverage-baseline.md#amendment-2026-10-26-one-time-baseline-adoption).

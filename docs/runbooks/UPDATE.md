@@ -60,6 +60,15 @@ the canary, then region A. For each app the command:
    are listed.
 4. Checks the app settings are unchanged and the fence still holds.
 
+If Conditional Access refuses the App Service resource token with `AADSTS53003`, the publisher
+retries the same ZIP at the app's SCM OneDeploy endpoint using the authorised Azure Resource Manager
+token and polls that deployment's ID. This is also used by Stage 7 and DR Code. Other CLI failures
+are not retried through this path. Existing publishing RBAC and SCM connectivity are still required;
+no credentials, Entra grants or access policies are changed. An ARM-token refusal or SCM 403 stops
+the update. Full public access does not resolve a token refusal.
+See [ADR 0044](../adr/0044-arm-token-package-publishing.md) and Microsoft's
+[bearer-token publish example](https://learn.microsoft.com/azure/app-service/deploy-zip#deploy-without-zip-deploy-ui-in-kudu).
+
 It stops at the first failure. Narrow a run with `-App resolver,admin` and/or `-Region A|B`.
 
 **Exit codes:** `0` ok or preview, `1` deploy, readback or settings check failed, `2` refused before any

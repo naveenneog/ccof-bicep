@@ -10,6 +10,7 @@
 Set-StrictMode -Version Latest
 Import-Module (Join-Path $PSScriptRoot 'CcofRelease.psm1')
 . (Join-Path $PSScriptRoot 'CcofAzure.ps1')
+. (Join-Path $PSScriptRoot '../shared/CcofZipDeploy.ps1')
 
 $script:ExpectedFunctions = @{ resolver = @('resolve', 'health'); sync = @('syncEntitlement'); reconciler = @('reconcileBudgets'); admin = @('projects', 'adminUi', 'adminHealth') }
 # DR region B fence (infra/dr/DrFailover.psm1): business timers stay disabled while region B is standby.
@@ -101,7 +102,8 @@ function Test-CcofReadback($T, [datetime]$Since, [int]$PollSeconds, [int]$PollAt
 }
 
 function Invoke-CcofAppDeploy($T, [string]$Zip) {
-    $null = Invoke-CcofAz @('functionapp', 'deployment', 'source', 'config-zip', '--subscription', $T.Subscription, '--resource-group', $T.ResourceGroup, '--name', $T.FunctionApp, '--src', $Zip)
+    $null = Invoke-CcofZipDeploy -Subscription $T.Subscription -ResourceGroup $T.ResourceGroup -App $T.FunctionApp -ZipPath $Zip `
+        -AzureCommand { param($a) Invoke-CcofAz $a }
     # Flex Consumption schedules only the triggers it learned at the last sync (Stage 5 does the same).
     $null = Invoke-CcofArm $T 'post' '/syncfunctiontriggers'
 }
