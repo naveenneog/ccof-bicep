@@ -32,7 +32,7 @@ function Invoke-CcofZipDeploy {
     $site = & $AzureCommand @('rest', '--method', 'get', '--url',
         "https://management.azure.com/subscriptions/$Subscription/resourceGroups/$ResourceGroup/providers/Microsoft.Web/sites/${App}?api-version=2024-04-01")
     $hosts = @($site.properties.hostNameSslStates | Where-Object { $_.hostType -ceq 'Repository' })
-    if ($hosts.Count -ne 1 -or [string]$hosts[0].name -notmatch '^[a-z0-9][a-z0-9-]*\.scm\.[a-z0-9.-]*azurewebsites\.net$') {
+    if ($hosts.Count -ne 1 -or [string]$hosts[0].name -notmatch '^[a-z0-9][a-z0-9-]*\.scm\.(?:[a-z0-9-]+\.)*azurewebsites\.net$') {
         throw "zip_deploy_no_scm_host: $App lists no unique supported SCM host."
     }
     $scm = [string]$hosts[0].name

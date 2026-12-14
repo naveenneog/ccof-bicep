@@ -76,9 +76,11 @@ try {
     Reset-World; $script:states = @(2)
     $msg = ''; try { Invoke-CcofZipDeploy @args1 } catch { $msg = "$_" }
     Check 'unfinished deployment times out' ($msg -match 'zip_deploy_timeout' -and $script:calls.Count -eq 4)
-    Reset-World; $script:scm = 'outside.example'
-    $msg = ''; try { Invoke-CcofZipDeploy @args1 } catch { $msg = "$_" }
-    Check 'unrecognised SCM host refused before sending a token' ($msg -match 'zip_deploy_no_scm_host' -and $script:calls.Count -eq 0)
+    foreach ($badHost in 'outside.example', 'sample.scm.evilazurewebsites.net') {
+        Reset-World; $script:scm = $badHost
+        $msg = ''; try { Invoke-CcofZipDeploy @args1 } catch { $msg = "$_" }
+        Check "unrecognised SCM host refused before sending a token: $badHost" ($msg -match 'zip_deploy_no_scm_host' -and $script:calls.Count -eq 0)
+    }
     function Invoke-WebRequest {
         param($Method, $Uri, $Headers, $InFile, $ContentType, $SkipHttpErrorCheck, $MaximumRedirection, $TimeoutSec, $ErrorAction)
         $script:httpArgs = $PSBoundParameters
