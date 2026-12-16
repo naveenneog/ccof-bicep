@@ -265,8 +265,13 @@ $pn = @{ deploymentPrefix = 'lab1'; cosmosAccount = 'lab1-abc-cosmos'; logAnalyt
     apps = @{ resolver = @{ functionApp = 'lab1-abc-resolver'; storageAccount = 'lab1abcres' } } }
 $n = Get-DrStandbyNames $pn 'b'
 Check 'standby names derive from the primary stem' ($n.stem -ceq 'lab1-abc-b' -and $n.storageStem -ceq 'lab1abcb' -and $n.deploymentPrefix -ceq 'lab1b')
-$threw = $false; try { $null = Get-DrStandbyNames @{ deploymentPrefix = 'x'; apps = @{ resolver = @{ functionApp = 'x-resolver'; storageAccount = 'lab1abcdefghijklmnopqrres' } } } 'bb' } catch { $threw = "$_" -match 'standby_storage_name_too_long' }
-Check 'storage names over 24 characters refused' $threw
+$full = @{ deploymentPrefix = 'ccofprod'; apps = @{ resolver = @{ functionApp = 'ccofprod-bauwquviekxqw-resolver'; storageAccount = 'ccofprodbauwquviekxqwres' } } }
+$nFull = Get-DrStandbyNames $full 'b'
+Check 'a 24-character primary storage name is shortened to fit the suffix' ($nFull.storageStem -ceq 'ccofprodbauwquviekxqb' -and $nFull.stem -ceq 'ccofprod-bauwquviekxqw-b')
+$nFull = Get-DrStandbyNames $full 'bb'
+Check 'a two-letter suffix shortens the stem by two characters' ($nFull.storageStem -ceq 'ccofprodbauwquviekxbb')
+$threw = $false; try { $null = Get-DrStandbyNames @{ deploymentPrefix = 'x'; apps = @{ resolver = @{ functionApp = 'x-resolver'; storageAccount = 'ccofprodbauwquviekxqbres' } } } 'b' } catch { $threw = "$_" -match 'standby_storage_name_collides' }
+Check 'a shortened standby storage stem equal to the primary stem is refused' $threw
 
 $primary = [ordered]@{ location = 'eastus2'; syncTimerEnabled = $true; reconciler = @{ timerEnabled = $true; continuityGate = 'on'; ledgerCoverageStartAt = '2026-10-20T15:41:34.000Z' }; stage1 = @{ apimSku = 'StandardV2' }
     backends = @(@{ id = 'foundry-a'; privateEndpoint = $true }); network = @{ mode = 'create' }; __path = 'x' }

@@ -262,6 +262,8 @@ function Set-DrFrontDoorStateMode {
 }
 
 # Region B names: the primary stem plus "-<suffix>"; storage <primary storage stem><suffix><app>.
+# A primary storage stem of 21 characters (24 with the app code) leaves no room for the suffix, so its
+# tail is shortened by the suffix length to stay within Azure's 24-character storage name limit.
 function Get-DrStandbyNames {
     param([Parameter(Mandatory)] $PrimaryNames, [Parameter(Mandatory)] [string]$Suffix)
     $resolver = [string]$PrimaryNames.apps.resolver.functionApp
@@ -269,8 +271,12 @@ function Get-DrStandbyNames {
     $stem = $Matches.stem
     $storage = [string]$PrimaryNames.apps.resolver.storageAccount
     if ($storage -cnotmatch '^(?<s>[a-z0-9]+)res$') { throw "primary_names_unexpected: resolver storage $storage does not end in res" }
-    $storageStem = "$($Matches.s)$Suffix"
-    if ($storageStem.Length -gt 21) { throw "standby_storage_name_too_long: $storageStem plus a 3-letter app code exceeds 24 characters; use a one-letter nameSuffix" }
+    $primaryStorageStem = $Matches.s
+    $base = $primaryStorageStem
+    $maxBase = 21 - $Suffix.Length
+    if ($base.Length -gt $maxBase) { $base = $base.Substring(0, $maxBase) }
+    $storageStem = "$base$Suffix"
+    if ($storageStem -ceq $primaryStorageStem) { throw "standby_storage_name_collides: shortened standby storage stem $storageStem equals the primary stem; use a different nameSuffix" }
     return [ordered]@{ stem = "$stem-$Suffix"; storageStem = $storageStem; deploymentPrefix = "$($PrimaryNames.deploymentPrefix)$Suffix" }
 }
 
